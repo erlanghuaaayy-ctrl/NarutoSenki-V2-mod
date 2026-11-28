@@ -14,7 +14,7 @@ jobs:
       PROJECT_DIR: projects/NarutoSenki/proj.android-studio
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
-      NDK_VERSION: 17.2.4988734
+      NDK_VERSION: 21.4.7075529
 
     steps:
       - name: Checkout repository
@@ -26,10 +26,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install required system libraries
-        run: sudo apt-get update && sudo apt-get install -y libncurses5
-
-      - name: Install Android SDK & NDK r17c
+      - name: Install Android SDK & NDK r21e
         run: |
           set -euo pipefail
           SDKMANAGER="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
