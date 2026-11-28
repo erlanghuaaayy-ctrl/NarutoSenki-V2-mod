@@ -2,9 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -14,15 +12,13 @@ jobs:
 
     env:
       PROJECT_DIR: projects/NarutoSenki/proj.android-studio
-      # NDK r17c is required because app/build.gradle passes NDK_TOOLCHAIN_VERSION=4.9
-      # (GCC 4.9 was removed in NDK r18+).
       NDK_VERSION: 17.2.4988734
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 8
+      - name: Set up JDK 17 for Android SDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -47,9 +43,9 @@ jobs:
           if sdkmanager --install "ndk;${NDK_VERSION}"; then
             echo "Installed NDK via sdkmanager"
           else
-            echo "sdkmanager ndk;${NDK_VERSION} failed, downloading manually..."
+            echo "Downloading NDK manually..."
             NDK_ZIP="android-ndk-r17c-linux-x86_64.zip"
-            curl -L -o "/tmp/${NDK_ZIP}" "https://dl.google.com/android/repository/${NDK_ZIP}"
+            curl -L -o "/tmp/${NDK_ZIP}" "https://google.com{NDK_ZIP}"
             unzip -q "/tmp/${NDK_ZIP}" -d "${ANDROID_SDK_ROOT}/ndk"
             mv "${ANDROID_SDK_ROOT}/ndk/android-ndk-r17c" "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}"
           fi
@@ -59,28 +55,15 @@ jobs:
 
       - name: Create local.properties
         run: |
-          cat > "${PROJECT_DIR}/local.properties" << EOF
+          cat > "${PROJECT_DIR}/local.properties" << INNER_EOF
           sdk.dir=${ANDROID_SDK_ROOT}
           ndk.dir=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}
-          EOF
-          echo "Created local.properties:"
-          cat "${PROJECT_DIR}/local.properties"
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            ${{ env.PROJECT_DIR }}/.gradle
-          key: ${{ runner.os }}-gradle-${{ hashFiles('projects/NarutoSenki/proj.android-studio/**/*.gradle', 'projects/NarutoSenki/proj.android-studio/gradle/wrapper/gradle-wrapper.properties', 'projects/NarutoSenki/proj.android-studio/app/jni/**/*.mk') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+          INNER_EOF
 
       - name: Make gradlew executable
         run: chmod +x "${PROJECT_DIR}/gradlew"
 
-      - name: Switch to JDK 8
+      - name: Switch to JDK 8 for Gradle
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -88,22 +71,17 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
-        run: ./gradlew :narutosenki:assembleDebug --stacktrace
-
-      - name: Build Release APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: ./gradlew :narutosenki:assembleRelease --stacktrace
+        run: ./gradlew :narutosenshi:assembleDebug --stacktrace || ./gradlew assembleDebug --stacktrace
 
       - name: Collect APKs
         run: |
           mkdir -p artifact-apk
-          find "${PROJECT_DIR}/app/build/outputs/apk" -type f -name '*.apk' -exec cp -v {} artifact-apk/ \;
-          echo "Collected APKs:"
+          find "${PROJECT_DIR}" -type f -name "*.apk" -exec cp -v {} artifact-apk/ \;
           ls -lah artifact-apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NarutoSenki-APK-${{ github.sha }}
+          name: NarutoSenki-V2-TacticalMod-${{ github.sha }}
           path: artifact-apk/*.apk
           if-no-files-found: error
