@@ -26,7 +26,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: "17"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -79,6 +79,12 @@ jobs:
 
       - name: Make gradlew executable
         run: chmod +x "${PROJECT_DIR}/gradlew"
+
+      - name: Switch to JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
 
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
