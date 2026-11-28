@@ -7,61 +7,48 @@ on:
 
 jobs:
   build:
-    name: Build Debug/Release APK
+    name: Build Debug APK
     runs-on: ubuntu-22.04
 
     env:
       PROJECT_DIR: projects/NarutoSenki/proj.android-studio
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
       NDK_VERSION: 17.2.4988734
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17 for Android SDK
+      - name: Set up JDK 17 for SDK tools
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        env:
-          SKIP_JDK_VERSION_CHECK: true
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-31" \
-            "build-tools;31.0.0"
-          yes | sdkmanager --licenses || true
-
-      - name: Install NDK r17c
+      - name: Install Android SDK & NDK r17c
         run: |
           set -euo pipefail
-          if sdkmanager --install "ndk;${NDK_VERSION}"; then
-            echo "Installed NDK via sdkmanager"
-          else
-            echo "Downloading NDK manually..."
-            NDK_ZIP="android-ndk-r17c-linux-x86_64.zip"
-            curl -L -o "/tmp/${NDK_ZIP}" "https://google.com{NDK_ZIP}"
-            unzip -q "/tmp/${NDK_ZIP}" -d "${ANDROID_SDK_ROOT}/ndk"
-            mv "${ANDROID_SDK_ROOT}/ndk/android-ndk-r17c" "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}"
-          fi
+          SDKMANAGER="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-31" "build-tools;31.0.0"
+
+          echo "Downloading NDK r17c..."
+          NDK_ZIP="android-ndk-r17c-linux-x86_64.zip"
+          curl -sL -o "/tmp/${NDK_ZIP}" "https://google.com{NDK_ZIP}"
+          mkdir -p "${ANDROID_SDK_ROOT}/ndk"
+          unzip -q "/tmp/${NDK_ZIP}" -d "${ANDROID_SDK_ROOT}/ndk"
+          mv "${ANDROID_SDK_ROOT}/ndk/android-ndk-r17c" "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}"
+          rm -f "/tmp/${NDK_ZIP}"
+
           echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
           echo "NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
       - name: Create local.properties
         run: |
-          cat > "${PROJECT_DIR}/local.properties" << INNER_EOF
-          sdk.dir=${ANDROID_SDK_ROOT}
-          ndk.dir=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}
-          INNER_EOF
-
-      - name: Make gradlew executable
-        run: chmod +x "${PROJECT_DIR}/gradlew"
+          printf "sdk.dir=%s\nndk.dir=%s/ndk/%s\n" "${ANDROID_SDK_ROOT}" "${ANDROID_SDK_ROOT}" "${NDK_VERSION}" > "${PROJECT_DIR}/local.properties"
+          cat "${PROJECT_DIR}/local.properties"
 
       - name: Switch to JDK 8 for Gradle
         uses: actions/setup-java@v4
@@ -71,7 +58,9 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
-        run: ./gradlew :narutosenshi:assembleDebug --stacktrace || ./gradlew assembleDebug --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Collect APKs
         run: |
