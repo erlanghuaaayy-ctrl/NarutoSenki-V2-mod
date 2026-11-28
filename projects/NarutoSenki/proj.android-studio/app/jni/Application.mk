@@ -1,6 +1,6 @@
 APP_STL := c++_shared
 
-APP_CPPFLAGS :=  -std=c++2a -frtti -fsigned-char -fexceptions
+APP_CPPFLAGS :=  -std=c++14 -frtti -fsigned-char -fexceptions
 APP_LDFLAGS := -latomic
 
 APP_SHORT_COMMANDS := true
