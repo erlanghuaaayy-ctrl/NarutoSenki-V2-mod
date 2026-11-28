@@ -4983,7 +4983,7 @@ bool CharacterBase::checkBase()
 bool CharacterBase::hasEnemyInBase() const
 {
 	auto self = const_cast<CharacterBase *>(this);
-	for (auto target : self->getGameLayer()->_CharacterArray)
+	for (auto target : getGameLayer()->_CharacterArray)
 	{
 		if (!target || target->_state == State::DEAD)
 			continue;
@@ -5004,8 +5004,8 @@ bool CharacterBase::hasEnemyInBase() const
 	}
 
 	auto &flogArray = self->isAkatsukiGroup()
-						  ? self->getGameLayer()->_KonohaFlogArray
-						  : self->getGameLayer()->_AkatsukiFlogArray;
+						  ? getGameLayer()->_KonohaFlogArray
+						  : getGameLayer()->_AkatsukiFlogArray;
 	for (auto target : flogArray)
 	{
 		if (!target || target->_state == State::DEAD)
@@ -5179,7 +5179,7 @@ CharacterBase *CharacterBase::getTeammateFocusTarget(float maxDistance) const
 	CharacterBase *nearestTeammate = nullptr;
 	float nearestDist = 0;
 
-	for (auto teammate : self->getGameLayer()->_CharacterArray)
+	for (auto teammate : getGameLayer()->_CharacterArray)
 	{
 		if (!teammate || teammate == self)
 			continue;
@@ -5208,7 +5208,7 @@ CharacterBase *CharacterBase::getTeammateFocusTarget(float maxDistance) const
 		return nullptr;
 	if (target->getGroup() == self->getGroup())
 		return nullptr;
-	if (!target->isHero())
+	if (target->getRole() != Role::Hero)
 		return nullptr;
 
 	float targetDist = (target->getPosition() - self->getPosition()).getLength();
@@ -5224,7 +5224,7 @@ CharacterBase *CharacterBase::getLowestHpEnemyHero(float maxDistance) const
 	CharacterBase *best = nullptr;
 	uint32_t lowestHp = 0;
 
-	for (auto target : self->getGameLayer()->_CharacterArray)
+	for (auto target : getGameLayer()->_CharacterArray)
 	{
 		if (!target || target->_state == State::DEAD)
 			continue;
@@ -5232,7 +5232,7 @@ CharacterBase *CharacterBase::getLowestHpEnemyHero(float maxDistance) const
 			continue;
 		if (target->getGroup() == self->getGroup())
 			continue;
-		if (!target->isHero())
+		if (target->getRole() != Role::Hero)
 			continue;
 
 		float dist = (target->getPosition() - self->getPosition()).getLength();
@@ -5272,7 +5272,7 @@ bool CharacterBase::isTeammateCastingOugiNearTarget(CharacterBase *target, float
 		return false;
 
 	auto self = const_cast<CharacterBase *>(this);
-	for (auto teammate : self->getGameLayer()->_CharacterArray)
+	for (auto teammate : getGameLayer()->_CharacterArray)
 	{
 		if (!teammate || teammate == self)
 			continue;
