@@ -343,6 +343,50 @@ void ActionButton::setMarkSprite(const char *mark)
 	}
 }
 
+void ActionButton::setPosition(const Vec2 &position)
+{
+	Sprite::setPosition(position);
+	syncOverlayPositions();
+}
+
+void ActionButton::syncOverlayPositions()
+{
+	// Decorations are added to the HUD layer at absolute coordinates instead
+	// of as children of this batch-node sprite. Without this they stay behind
+	// when the skill button is dragged in edit mode or restored from UserDefault.
+	const Vec2 pos = getPosition();
+
+	if (ougismarkSprite)
+		ougismarkSprite->setPosition(pos);
+
+	if (lockLabel1)
+	{
+#if (CC_TARGET_PLATFORM == CC_PLATFORM_LINUX || CC_TARGET_PLATFORM == CC_PLATFORM_WIN32 || CC_TARGET_PLATFORM == CC_PLATFORM_MAC)
+		lockLabel1->setPosition(Vec2(pos.x + getContentSize().width * getScaleX() / 2,
+									 pos.y + getContentSize().height * getScaleY() / 2));
+#else
+		lockLabel1->setPosition(Vec2(pos.x + getContentSize().width / 2,
+									 pos.y + getContentSize().height / 2));
+#endif
+	}
+
+	if (markSprite)
+		markSprite->setPosition(pos);
+	if (gearSign)
+		gearSign->setPosition(Vec2(pos.x + 17, pos.y + 17));
+
+	if (clipper)
+		clipper->setPosition(pos);
+	if (progressPointSprite)
+	{
+		progressPointSprite->setPosition(_abType == OUGIS2
+											 ? Vec2(pos.x + 1, pos.y)
+											 : pos);
+	}
+	if (proressblinkMask)
+		proressblinkMask->setPosition(pos);
+}
+
 void ActionButton::setOugisMark()
 {
 	if (!_delegate)
@@ -707,14 +751,17 @@ void ActionButton::clearOugisMark()
 	if (clipper)
 	{
 		clipper->removeFromParent();
+		clipper = nullptr;
 	}
 	if (progressPointSprite)
 	{
 		progressPointSprite->removeFromParent();
+		progressPointSprite = nullptr;
 	}
 	if (proressblinkMask)
 	{
 		proressblinkMask->removeFromParent();
+		proressblinkMask = nullptr;
 	}
 }
 

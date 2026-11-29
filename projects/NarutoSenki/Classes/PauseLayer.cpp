@@ -1,5 +1,6 @@
 #include "PauseLayer.h"
 #include "GameLayer.h"
+#include "HudLayer.h"
 
 bool PauseLayer::init(RenderTexture *snapshoot)
 {
@@ -39,7 +40,31 @@ bool PauseLayer::init(RenderTexture *snapshoot)
 	MenuItem *resume_btn = MenuItemSprite::create(Sprite::createWithSpriteFrameName("resume.png"), nullptr, nullptr, this, menu_selector(PauseLayer::onResume));
 	MenuItem *btm_btn = MenuItemSprite::create(Sprite::createWithSpriteFrameName("btm.png"), nullptr, nullptr, this, menu_selector(PauseLayer::onBackToMenu));
 
-	pauseMenu = Menu::create(resume_btn, btm_btn, nullptr);
+	// "EDIT HUD" belongs here instead of floating above the kill banner during
+	// gameplay. Keep the same font/look as the in-editor DONE/SAVE/RESET labels.
+	MenuItem *editHud_btn = nullptr;
+	CCLabelBMFont *editHud_label = CCLabelBMFont::create("EDIT HUD", Fonts::Default);
+	if (editHud_label)
+	{
+		editHud_label->setScale(0.35f);
+		editHud_btn = CCMenuItemLabel::create(editHud_label, this, menu_selector(PauseLayer::onEditHUD));
+		if (!editHud_btn)
+			CCLOGERROR("Failed to create EDIT HUD pause menu item");
+	}
+	else
+	{
+		CCLOGERROR("Failed to create EDIT HUD label with font %s", Fonts::Default);
+	}
+
+	// Build the menu empty and add validated items only: a null item in the
+	// varargs form of Menu::create() would dereference null and crash.
+	pauseMenu = Menu::create();
+	if (resume_btn)
+		pauseMenu->addChild(resume_btn);
+	if (btm_btn)
+		pauseMenu->addChild(btm_btn);
+	if (editHud_btn)
+		pauseMenu->addChild(editHud_btn);
 	pauseMenu->alignItemsVerticallyWithPadding(26);
 	pauseMenu->setPosition(Vec2(winSize.width / 2, winSize.height / 2 + 30));
 	addChild(pauseMenu, 3);
@@ -118,6 +143,27 @@ void PauseLayer::onPreload(Ref *sender)
 		UserDefault::sharedUserDefault()->setBoolForKey("isPreload", true);
 		pre_btn->unselected();
 	}
+}
+
+void PauseLayer::onEditHUD(Ref *sender)
+{
+	GameLayer *game = getGameLayer();
+	HudLayer *hud = game ? game->getHudLayer() : nullptr;
+	if (!game || !hud || hud->_isEditingHUD)
+		return;
+
+	// Restore audio as onResume() does -- the match stays frozen, but the HUD
+	// editor now owns the pause (game->_isPause remains true via enterHUDEdit).
+	if (UserDefault::sharedUserDefault()->getBoolForKey("isBGM"))
+		SimpleAudioEngine::sharedEngine()->resumeBackgroundMusic();
+	if (UserDefault::sharedUserDefault()->getBoolForKey("isVoice"))
+		SimpleAudioEngine::sharedEngine()->resumeAllEffects();
+
+	Director::sharedDirector()->popScene();
+	// Clear the flag first so enterHUDEdit() pauses the gameplay scheduler and
+	// records that it must resume it on DONE/SAVE.
+	game->_isPause = false;
+	hud->enterHUDEdit();
 }
 
 void PauseLayer::onResume(Ref *sender)

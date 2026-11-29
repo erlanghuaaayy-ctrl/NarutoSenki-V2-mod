@@ -17,6 +17,7 @@ public:
 	static PauseLayer *create(RenderTexture *snapshoot);
 
 private:
+	void onEditHUD(Ref *sender);
 	void onResume(Ref *sender);
 	void onBackToMenu(Ref *sender);
 	void onLeft(Ref *sender);

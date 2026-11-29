@@ -138,7 +138,7 @@ HudLayer::HudLayer()
 	bcdLabel2 = nullptr;
 
 	hudEditMenu = nullptr;
-	hudEditToggle = nullptr;
+	hudEditDone = nullptr;
 	hudEditSave = nullptr;
 	hudEditReset = nullptr;
 	_hudEditHandler = nullptr;
@@ -907,6 +907,9 @@ void HudLayer::applySavedHudLayout()
 		// clampHudPosition() also re-fits old saved coordinates to the current
 		// (possibly fullscreen) window size.
 		entry.node->setPosition(clampHudPosition(entry.node, saved));
+		// LV2/LV4 lock labels and the other ougis decorations are siblings, so
+		// restore them together with the button.
+		syncHudOverlays(entry.node);
 	}
 }
 
@@ -937,18 +940,22 @@ void HudLayer::initHUDEditMenu()
 	// Fonts::Default is the project font (Fonts/1.fnt), the same one used by
 	// dashLabel. A missing/invalid .fnt makes CCLabelBMFont::create() return
 	// nullptr, so every label must be checked before it reaches a menu item.
-	auto toggleLabel = CCLabelBMFont::create("EDIT HUD", Fonts::Default);
-	if (!toggleLabel)
+	// The gameplay-time "EDIT HUD" button was moved into PauseLayer so it no
+	// longer sits above the kill banner. This item is only the DONE button
+	// used while the editor owns the pause.
+	auto doneLabel = CCLabelBMFont::create("DONE", Fonts::Default);
+	if (!doneLabel)
 	{
 		CCLOGERROR("Failed to create HUD edit label with font %s", Fonts::Default);
 		return;
 	}
-	toggleLabel->setScale(0.35f);
-	hudEditToggle = CCMenuItemLabel::create(toggleLabel, this, menu_selector(HudLayer::toggleHUDEdit));
-	if (!hudEditToggle)
+	doneLabel->setScale(0.35f);
+	hudEditDone = CCMenuItemLabel::create(doneLabel, this, menu_selector(HudLayer::toggleHUDEdit));
+	if (!hudEditDone)
 		return;
-	hudEditToggle->setAnchorPoint(Vec2(0.5f, 0.5f));
-	hudEditToggle->setPosition(Vec2(winSize.width / 2, winSize.height - 16));
+	hudEditDone->setAnchorPoint(Vec2(0.5f, 0.5f));
+	hudEditDone->setPosition(Vec2(winSize.width / 2, winSize.height - 16));
+	hudEditDone->setVisible(false);
 
 	auto saveLabel = CCLabelBMFont::create("SAVE", Fonts::Default);
 	if (saveLabel)
@@ -982,7 +989,7 @@ void HudLayer::initHUDEditMenu()
 	if (!hudEditMenu)
 		return;
 
-	hudEditMenu->addChild(hudEditToggle);
+	hudEditMenu->addChild(hudEditDone);
 	if (hudEditSave)
 		hudEditMenu->addChild(hudEditSave);
 	if (hudEditReset)
@@ -991,12 +998,22 @@ void HudLayer::initHUDEditMenu()
 	hudEditMenu->setPosition(Vec2(0, 0));
 	// Above the drag delegate (-1000) so menu taps win over drag claims.
 	hudEditMenu->setTouchPriority(-1001);
+	hudEditMenu->setVisible(false);
 	addChild(hudEditMenu, 6000);
+}
+
+void HudLayer::syncHudOverlays(Node *node)
+{
+	// ActionButton::setPosition() already does this via virtual dispatch; the
+	// explicit call makes the drag/saved-layout paths self-documenting and
+	// covers any control moved without going through setPosition(Vec2).
+	if (ActionButton *button = dynamic_cast<ActionButton *>(node))
+		button->syncOverlayPositions();
 }
 
 bool HudLayer::editMenuHitTest(Touch *touch)
 {
-	if (!hudEditMenu || !touch)
+	if (!hudEditMenu || !touch || !hudEditMenu->isVisible())
 		return false;
 
 	const Vec2 p = touch->getLocation();
@@ -1054,6 +1071,8 @@ void HudLayer::onEditTouchMoved(Touch *touch)
 		return;
 
 	_draggingHudControl->setPosition(clampHudPosition(_draggingHudControl, touch->getLocation() + _dragOffset));
+	// Keep the lock label glued to the skill button while it is being dragged.
+	syncHudOverlays(_draggingHudControl);
 }
 
 void HudLayer::onEditTouchEnded(Touch *touch)
@@ -1090,8 +1109,13 @@ void HudLayer::enterHUDEdit()
 		_gamePausedByEdit = true;
 	}
 
-	if (hudEditToggle)
-		hudEditToggle->setString("DONE");
+	if (hudEditDone)
+	{
+		hudEditDone->setString("DONE");
+		hudEditDone->setVisible(true);
+	}
+	if (hudEditMenu)
+		hudEditMenu->setVisible(true);
 	if (hudEditSave)
 		hudEditSave->setVisible(true);
 	if (hudEditReset)
@@ -1126,8 +1150,10 @@ void HudLayer::exitHUDEdit()
 	}
 
 	_isEditingHUD = false;
-	if (hudEditToggle)
-		hudEditToggle->setString("EDIT HUD");
+	if (hudEditDone)
+		hudEditDone->setVisible(false);
+	if (hudEditMenu)
+		hudEditMenu->setVisible(false);
 	if (hudEditSave)
 		hudEditSave->setVisible(false);
 	if (hudEditReset)

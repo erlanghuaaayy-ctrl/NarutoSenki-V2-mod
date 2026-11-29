@@ -168,7 +168,9 @@ public:
 	CCMenu *hudEditMenu = nullptr;
 	// Cocos2d-x 2.x class name: there is no v3-style MenuItemLabel alias in
 	// Utils/CCDeprecated.h, so use the real CC-prefixed type here.
-	CCMenuItemLabel *hudEditToggle = nullptr;
+	// "EDIT HUD" lives in the pause menu; this item is only the in-editor DONE
+	// button and stays hidden during normal gameplay.
+	CCMenuItemLabel *hudEditDone = nullptr;
 	CCMenuItemLabel *hudEditSave = nullptr;
 	CCMenuItemLabel *hudEditReset = nullptr;
 	// Owned here: allocated once in onEnter(), removed from the dispatcher and
@@ -222,5 +224,6 @@ private:
 	void registerHudControls();
 	void applySavedHudLayout();
 	void storeHudLayout(bool useDefaults);
+	void syncHudOverlays(Node *node);
 	bool editMenuHitTest(Touch *touch);
 };

@@ -884,6 +884,15 @@ void GameLayer::onPause()
 
 void GameLayer::resumeFromPause()
 {
+	// ESC/ENTER while editing would otherwise pop the gameplay scene itself.
+	// Let DONE do the clean resume instead.
+	HudLayer *hud = getHudLayer();
+	if (hud && hud->_isEditingHUD)
+	{
+		hud->exitHUDEdit();
+		return;
+	}
+
 	if (!_isPause)
 		return;
 

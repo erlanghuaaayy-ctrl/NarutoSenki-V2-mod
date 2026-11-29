@@ -29,6 +29,12 @@ public:
 	void click();
 	void setMarkSprite(const char *mark);
 	void setOugisMark();
+	// The lock label / ougis decorations live as siblings on the HUD layer
+	// (a SpriteBatchNode cannot host BMFont labels), so they need an explicit
+	// re-anchor whenever this button moves (HUD drag or saved-layout load).
+	void syncOverlayPositions();
+	using Sprite::setPosition;
+	virtual void setPosition(const Vec2 &position);
 	void setProgressMark();
 	void updateProgressMark();
 	void reset();
