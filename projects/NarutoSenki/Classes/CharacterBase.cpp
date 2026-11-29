@@ -5164,13 +5164,15 @@ bool CharacterBase::shouldHoldPositionDueToCombatPoint() const
 	if (isDefendingOwnBase())
 		return false;
 
-	const int margin = 500;
+	// Only treat a large gap as hopeless (roughly a 1v3 disadvantage).
+	// A small gap must not make the bot stand still in 2v2 or when minions are around.
+	const int margin = 3000;
 	return enemyCombatPoint > friendCombatPoint + margin;
 }
 
 bool CharacterBase::canAdvanceAggressively() const
 {
-	return isDefendingOwnBase() || !shouldHoldPositionDueToCombatPoint();
+	return !shouldHoldPositionDueToCombatPoint();
 }
 
 CharacterBase *CharacterBase::getTeammateFocusTarget(float maxDistance) const
