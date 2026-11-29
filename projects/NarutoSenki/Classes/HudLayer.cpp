@@ -156,8 +156,9 @@ void HudLayer::onEnter()
 	Layer::onEnter();
 
 	// Highest-priority targeted delegate: claims touches only while editing.
-	// Create/register exactly one handler; onExit() is responsible for the
-	// matching removeDelegate() + delete.
+	// CCTouchHandler retains the delegate in cocos2d-x 2.x, so the handler must
+	// be a CCObject (see HudLayer.h) and must be balanced with release(), not
+	// delete. Create/register exactly one handler; onExit() releases its ref.
 	if (!_hudEditHandler)
 	{
 		_hudEditHandler = new HudLayoutTouchHandler();
@@ -171,10 +172,10 @@ void HudLayer::onEnter()
 			}
 			else
 			{
-				// Nothing can dispatch the delegate; do not leave a dangling
-				// unregistered handler behind.
+				// Nothing can dispatch the delegate; release our own reference
+				// so the handler is destroyed immediately.
 				_hudEditHandler->_delegate = nullptr;
-				delete _hudEditHandler;
+				_hudEditHandler->release();
 				_hudEditHandler = nullptr;
 			}
 		}
@@ -188,8 +189,14 @@ void HudLayer::onExit()
 		auto dispatcher = Director::sharedDirector()->getTouchDispatcher();
 		if (dispatcher)
 			dispatcher->removeDelegate(_hudEditHandler);
+
+		// Drop the back-pointer before any pending dispatcher callback can run.
 		_hudEditHandler->_delegate = nullptr;
-		delete _hudEditHandler;
+
+		// removeDelegate() releases the dispatcher's retain (possibly deferred
+		// while touches are being dispatched); release() balances the retain we
+		// created above. The handler deletes itself once both refs are gone.
+		_hudEditHandler->release();
 		_hudEditHandler = nullptr;
 	}
 	_draggingHudControl = nullptr;

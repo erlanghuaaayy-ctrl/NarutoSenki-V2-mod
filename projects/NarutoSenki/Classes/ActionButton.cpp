@@ -601,7 +601,7 @@ void ActionButton::reset()
 		markSprite->setPercentage(0);
 	}
 
-	if (!_delegate->ougisLayer)
+	if (_delegate && !_delegate->ougisLayer)
 	{
 		unschedule(schedule_selector(ActionButton::updateCDLabel));
 		setTimeCount(0);
@@ -640,8 +640,12 @@ void ActionButton::unLock()
 		markSprite->setPercentage(0);
 	}
 
-	uint32_t ckr = getGameLayer()->currentPlayer->getCKR();
-	uint32_t ckr2 = getGameLayer()->currentPlayer->getCKR2();
+	GameLayer *game = getGameLayer();
+	if (!game || !game->currentPlayer)
+		return;
+
+	uint32_t ckr = game->currentPlayer->getCKR();
+	uint32_t ckr2 = game->currentPlayer->getCKR2();
 
 	if (_abType == OUGIS1)
 	{

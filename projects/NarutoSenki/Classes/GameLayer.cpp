@@ -450,9 +450,11 @@ void GameLayer::playGameOpeningAnimation(float dt)
 void GameLayer::onGameStart(float dt)
 {
 	auto handler = getGameModeHandler();
-	_battleRuntimeSystem->onGameStart(this, handler->skipInitFlogs, handler->flogSpawnDuration);
+	if (!handler)
+		return;
 
-	getGameModeHandler()->onGameStart();
+	_battleRuntimeSystem->onGameStart(this, handler->skipInitFlogs, handler->flogSpawnDuration);
+	handler->onGameStart();
 }
 
 void GameLayer::initFlogs()

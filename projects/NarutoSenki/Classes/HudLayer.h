@@ -18,7 +18,14 @@ struct HudControlEntry
 
 // Targeted delegate with a higher priority than every existing HUD control so
 // touches can be claimed for drag & drop before buttons/joystick consume them.
-class HudLayoutTouchHandler : public CCTouchDelegate
+//
+// IMPORTANT: cocos2d-x 2.x CCTouchHandler::initWithDelegate() does
+//     dynamic_cast<CCObject*>(delegate)->retain()
+// without a null check. A class derived from CCTouchDelegate alone is NOT a
+// CCObject, so registering it crashed with SIGSEGV as soon as HudLayer entered
+// the match scene (the loading -> arena transition). Deriving from CCObject as
+// well makes the dispatcher's cast (and retain/release lifecycle) valid.
+class HudLayoutTouchHandler : public CCObject, public CCTouchDelegate
 {
 public:
 	HudLayer *_delegate = nullptr;
