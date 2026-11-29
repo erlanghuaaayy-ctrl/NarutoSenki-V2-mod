@@ -5120,7 +5120,7 @@ bool CharacterBase::hasEnemyInBase() const
 	return false;
 }
 
-bool CharacterBase::isTargetWithinAttackRange(CharacterBase *target) const
+bool CharacterBase::isTargetWithinAttackRange(CharacterBase *target)
 {
 	if (!target)
 		return false;

@@ -686,7 +686,7 @@ protected:
 	CharacterBase *getTeammateFocusTarget(float maxDistance = 800.0f) const;
 	CharacterBase *getLowestHpEnemyHero(float maxDistance = 800.0f) const;
 	bool selectFocusFireTarget(float maxDistance = 800.0f);
-	bool isTargetWithinAttackRange(CharacterBase *target) const;
+	bool isTargetWithinAttackRange(CharacterBase *target);
 	void advanceTowardsTargetOrTower();
 	bool isTeammateCastingOugiNearTarget(CharacterBase *target, float radius = 180.0f) const;
 	bool canCastOugiSafely(CharacterBase *target) const;
