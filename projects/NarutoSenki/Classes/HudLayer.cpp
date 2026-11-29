@@ -128,24 +128,47 @@ HudLayer::HudLayer()
 
 	bcdLabel1 = nullptr;
 	bcdLabel2 = nullptr;
+
+	hudEditMenu = nullptr;
+	hudEditToggle = nullptr;
+	hudEditSave = nullptr;
+	hudEditReset = nullptr;
+	_hudEditHandler = nullptr;
 }
 
 void HudLayer::onEnter()
 {
-	if (getGameLayer()->_isExiting)
+	// Fullscreen/scene transitions can tear the GameLayer down before this
+	// layer is entered, so never dereference it blindly.
+	GameLayer *game = getGameLayer();
+	if (game && game->_isExiting)
 	{
 		return;
 	}
 	Layer::onEnter();
 
 	// Highest-priority targeted delegate: claims touches only while editing.
+	// Create/register exactly one handler; onExit() is responsible for the
+	// matching removeDelegate() + delete.
 	if (!_hudEditHandler)
 	{
 		_hudEditHandler = new HudLayoutTouchHandler();
 		if (_hudEditHandler)
 		{
 			_hudEditHandler->_delegate = this;
-			Director::sharedDirector()->getTouchDispatcher()->addTargetedDelegate(_hudEditHandler, -1000, true);
+			auto dispatcher = Director::sharedDirector()->getTouchDispatcher();
+			if (dispatcher)
+			{
+				dispatcher->addTargetedDelegate(_hudEditHandler, -1000, true);
+			}
+			else
+			{
+				// Nothing can dispatch the delegate; do not leave a dangling
+				// unregistered handler behind.
+				_hudEditHandler->_delegate = nullptr;
+				delete _hudEditHandler;
+				_hudEditHandler = nullptr;
+			}
 		}
 	}
 }
@@ -154,7 +177,9 @@ void HudLayer::onExit()
 {
 	if (_hudEditHandler)
 	{
-		Director::sharedDirector()->getTouchDispatcher()->removeDelegate(_hudEditHandler);
+		auto dispatcher = Director::sharedDirector()->getTouchDispatcher();
+		if (dispatcher)
+			dispatcher->removeDelegate(_hudEditHandler);
 		_hudEditHandler->_delegate = nullptr;
 		delete _hudEditHandler;
 		_hudEditHandler = nullptr;
@@ -162,7 +187,8 @@ void HudLayer::onExit()
 	_draggingHudControl = nullptr;
 
 	Layer::onExit();
-	if (getGameLayer()->_isExiting)
+	GameLayer *game = getGameLayer();
+	if (game && game->_isExiting)
 	{
 		_reportListArray.clear();
 		_towerIconArray.clear();
@@ -198,12 +224,16 @@ void HudLayer::update(float dt)
 
 void HudLayer::JoyStickRelease()
 {
-	getGameLayer()->JoyStickRelease();
+	GameLayer *game = getGameLayer();
+	if (game)
+		game->JoyStickRelease();
 }
 
 void HudLayer::JoyStickUpdate(Vec2 direction)
 {
-	getGameLayer()->JoyStickUpdate(direction);
+	GameLayer *game = getGameLayer();
+	if (game)
+		game->JoyStickUpdate(direction);
 }
 
 void HudLayer::initGearButton(const string &charName)
@@ -671,6 +701,9 @@ void HudLayer::registerHudControls()
 {
 	_hudControlEntries.clear();
 
+	// add() is the single guarded entry point: a control that failed to be
+	// created (joystick on desktop, missing sprite frame, etc.) is skipped and
+	// getPosition() is never called on a null pointer.
 	auto add = [this](const char *key, Node *node)
 	{
 		if (!node)
@@ -703,11 +736,12 @@ void HudLayer::registerHudControls()
 void HudLayer::applySavedHudLayout()
 {
 	auto ud = UserDefault::sharedUserDefault();
-	if (!ud->getBoolForKey(kHudLayoutSavedKey, false))
+	if (!ud || !ud->getBoolForKey(kHudLayoutSavedKey, false))
 		return;
 
 	for (const auto &entry : _hudControlEntries)
 	{
+		// Stored pointers must still be valid before touching their position.
 		if (!entry.node)
 			continue;
 
@@ -715,6 +749,8 @@ void HudLayer::applySavedHudLayout()
 		const string yKey = hudKeyFor(entry.key, "y");
 		const Vec2 saved(ud->getFloatForKey(xKey.c_str(), entry.defaultPos.x),
 						 ud->getFloatForKey(yKey.c_str(), entry.defaultPos.y));
+		// clampHudPosition() also re-fits old saved coordinates to the current
+		// (possibly fullscreen) window size.
 		entry.node->setPosition(clampHudPosition(entry.node, saved));
 	}
 }
@@ -722,6 +758,9 @@ void HudLayer::applySavedHudLayout()
 void HudLayer::storeHudLayout(bool useDefaults)
 {
 	auto ud = UserDefault::sharedUserDefault();
+	if (!ud)
+		return;
+
 	for (const auto &entry : _hudControlEntries)
 	{
 		if (!entry.node)
@@ -740,27 +779,60 @@ void HudLayer::initHUDEditMenu()
 	if (hudEditMenu)
 		return;
 
+	// Fonts::Default is the project font (Fonts/1.fnt), the same one used by
+	// dashLabel. A missing/invalid .fnt makes CCLabelBMFont::create() return
+	// nullptr, so every label must be checked before it reaches a menu item.
 	auto toggleLabel = CCLabelBMFont::create("EDIT HUD", Fonts::Default);
+	if (!toggleLabel)
+	{
+		CCLOGERROR("Failed to create HUD edit label with font %s", Fonts::Default);
+		return;
+	}
 	toggleLabel->setScale(0.35f);
 	hudEditToggle = CCMenuItemLabel::create(toggleLabel, this, menu_selector(HudLayer::toggleHUDEdit));
+	if (!hudEditToggle)
+		return;
 	hudEditToggle->setAnchorPoint(Vec2(0.5f, 0.5f));
 	hudEditToggle->setPosition(Vec2(winSize.width / 2, winSize.height - 16));
 
 	auto saveLabel = CCLabelBMFont::create("SAVE", Fonts::Default);
-	saveLabel->setScale(0.32f);
-	hudEditSave = CCMenuItemLabel::create(saveLabel, this, menu_selector(HudLayer::saveHUDEdit));
-	hudEditSave->setAnchorPoint(Vec2(0.5f, 0.5f));
-	hudEditSave->setPosition(Vec2(winSize.width / 2 - 38, winSize.height - 40));
-	hudEditSave->setVisible(false);
+	if (saveLabel)
+	{
+		saveLabel->setScale(0.32f);
+		hudEditSave = CCMenuItemLabel::create(saveLabel, this, menu_selector(HudLayer::saveHUDEdit));
+		if (hudEditSave)
+		{
+			hudEditSave->setAnchorPoint(Vec2(0.5f, 0.5f));
+			hudEditSave->setPosition(Vec2(winSize.width / 2 - 38, winSize.height - 40));
+			hudEditSave->setVisible(false);
+		}
+	}
 
 	auto resetLabel = CCLabelBMFont::create("RESET", Fonts::Default);
-	resetLabel->setScale(0.32f);
-	hudEditReset = CCMenuItemLabel::create(resetLabel, this, menu_selector(HudLayer::resetHUDEdit));
-	hudEditReset->setAnchorPoint(Vec2(0.5f, 0.5f));
-	hudEditReset->setPosition(Vec2(winSize.width / 2 + 38, winSize.height - 40));
-	hudEditReset->setVisible(false);
+	if (resetLabel)
+	{
+		resetLabel->setScale(0.32f);
+		hudEditReset = CCMenuItemLabel::create(resetLabel, this, menu_selector(HudLayer::resetHUDEdit));
+		if (hudEditReset)
+		{
+			hudEditReset->setAnchorPoint(Vec2(0.5f, 0.5f));
+			hudEditReset->setPosition(Vec2(winSize.width / 2 + 38, winSize.height - 40));
+			hudEditReset->setVisible(false);
+		}
+	}
 
-	hudEditMenu = CCMenu::create(hudEditToggle, hudEditSave, hudEditReset, nullptr);
+	// Build with an empty menu and add only non-null items. CCMenu::create()
+	// with a null first item would misread the varargs and dereference null.
+	hudEditMenu = CCMenu::create();
+	if (!hudEditMenu)
+		return;
+
+	hudEditMenu->addChild(hudEditToggle);
+	if (hudEditSave)
+		hudEditMenu->addChild(hudEditSave);
+	if (hudEditReset)
+		hudEditMenu->addChild(hudEditReset);
+
 	hudEditMenu->setPosition(Vec2(0, 0));
 	// Above the drag delegate (-1000) so menu taps win over drag claims.
 	hudEditMenu->setTouchPriority(-1001);
@@ -769,7 +841,7 @@ void HudLayer::initHUDEditMenu()
 
 bool HudLayer::editMenuHitTest(Touch *touch)
 {
-	if (!hudEditMenu)
+	if (!hudEditMenu || !touch)
 		return false;
 
 	const Vec2 p = touch->getLocation();

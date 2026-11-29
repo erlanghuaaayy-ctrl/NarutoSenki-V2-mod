@@ -10,6 +10,8 @@ public:
 	Sprite *_joyStickControl;
 	Vec2 _defaultPotion;
 
+	JoyStick();
+
 	bool init();
 	void onEnter();
 	void onExit();

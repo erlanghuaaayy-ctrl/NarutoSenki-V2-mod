@@ -164,6 +164,8 @@ public:
 	CCMenuItemLabel *hudEditToggle = nullptr;
 	CCMenuItemLabel *hudEditSave = nullptr;
 	CCMenuItemLabel *hudEditReset = nullptr;
+	// Owned here: allocated once in onEnter(), removed from the dispatcher and
+	// deleted in onExit() before Layer::onExit() runs.
 	HudLayoutTouchHandler *_hudEditHandler = nullptr;
 
 	void toggleHUDEdit(Ref *sender);
