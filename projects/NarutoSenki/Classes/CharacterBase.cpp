@@ -16,6 +16,13 @@ constexpr float kDashCooldown = 2.5f;
 constexpr float kDashInvulnerableDuration = 0.15f;
 // ~94 design pixels of displacement over the whole dash (0.18 s).
 constexpr float kDashSpeed = 520.0f;
+
+// Tactical AI thresholds for the two dash escape cases.
+constexpr float kTacticalEnemyRadius = 350.0f;
+constexpr float kTacticalRepositionDistance = 400.0f;
+constexpr float kTacticalRepositionMinGap = 350.0f;
+constexpr float kTacticalRepositionMaxGap = 450.0f;
+constexpr float kTacticalArrivalEpsilon = 8.0f;
 }
 
 CharacterBase::CharacterBase()
@@ -152,6 +159,10 @@ CharacterBase::CharacterBase()
 	_dashCooldown = 0.0f;
 	_dashTimer = 0.0f;
 	_dashVelocity = cocos2d::CCPoint(0, 0);
+
+	_isTacticalRetreating = false;
+	_isTacticalRepositioning = false;
+	_tacticalTargetX = 0.0f;
 
 	rebornLabelTime = 0;
 
@@ -4493,6 +4504,11 @@ void CharacterBase::dead()
 	_dashCooldown = 0.0f;
 	_dashVelocity = cocos2d::CCPoint(0, 0);
 
+	// Tactical escape orders do not survive death/respawn.
+	_isTacticalRetreating = false;
+	_isTacticalRepositioning = false;
+	_tacticalTargetX = 0.0f;
+
 	_sticker = nullptr;
 
 	setWalkSpeed(224);
@@ -4695,8 +4711,159 @@ void CharacterBase::reborn(float dt)
 	getGameModeHandler()->onCharacterReborn(this);
 }
 
+bool CharacterBase::tryTacticalDash()
+{
+	if (!_isAI || !getGameLayer() || _isControlled || _state == State::DEAD ||
+		!isCom() || isPlayer())
+		return false;
+
+	auto layer = getGameLayer();
+	auto map = layer->currentMap;
+	const float tileWidth = map ? map->getTileSize().width : 32.0f;
+	const float mapWidth = map ? map->getMapSize().width * map->getTileSize().width : 96.0f * 32.0f;
+
+	auto clearTacticalMove = [this]()
+	{
+		_isTacticalRetreating = false;
+		_isTacticalRepositioning = false;
+		_tacticalTargetX = 0.0f;
+	};
+
+	// Continue an escape order that was started on a previous AI tick.
+	if (_isTacticalRetreating || _isTacticalRepositioning)
+	{
+		if (_isTacticalRetreating && _isHealing)
+		{
+			clearTacticalMove();
+			return false;
+		}
+
+		const float dx = _tacticalTargetX - getPositionX();
+		if (std::fabs(dx) <= kTacticalArrivalEpsilon)
+		{
+			clearTacticalMove();
+			return false;
+		}
+
+		// Straight backward run, no attacks and no target chasing.
+		walk(Vec2(dx > 0.0f ? 1.0f : -1.0f, 0.0f));
+		return true;
+	}
+
+	if (getDashCooldown() > 0.0f || _isDashing || !isFreeState())
+		return false;
+
+	// Last own tower/base X: leftmost for Konoha, rightmost for Akatsuki.
+	// Fallback matches the heal boundaries used in update().
+	float baseX = isKonohaGroup() ? 11.0f * tileWidth : mapWidth - 11.0f * tileWidth;
+	bool foundOwnTower = false;
+	for (auto tower : layer->_TowerArray)
+	{
+		if (!tower || tower->getGroup() != getGroup())
+			continue;
+
+		const float towerX = tower->getPositionX();
+		if (!foundOwnTower)
+		{
+			baseX = towerX;
+			foundOwnTower = true;
+		}
+		else if (isKonohaGroup())
+		{
+			baseX = MIN(baseX, towerX);
+		}
+		else
+		{
+			baseX = MAX(baseX, towerX);
+		}
+	}
+	baseX = MIN(mapWidth, MAX(0.0f, baseX));
+
+	// Count real enemy heroes (Player/Com) inside the 350px radius.
+	vector<CharacterBase *> nearbyEnemies;
+	float enemyCenterX = 0.0f;
+	for (auto target : layer->_CharacterArray)
+	{
+		if (!target || target == this || target->getGroup() == getGroup())
+			continue;
+		if (!target->isPlayerOrCom())
+			continue;
+		if (target->_state == State::DEAD || !target->_isVisable || target->_isInvincible)
+			continue;
+		if (target->isKugutsu() || target->isClone() || target->isSummon() || target->isMon())
+			continue;
+
+		const Vec2 sp = target->getPosition() - getPosition();
+		if (sp.getLengthSq() <= kTacticalEnemyRadius * kTacticalEnemyRadius)
+		{
+			nearbyEnemies.push_back(target);
+			enemyCenterX += target->getPositionX();
+		}
+	}
+
+	// "All teammates dead" requires at least one teammate to exist.
+	int allyCount = 0;
+	int deadAllyCount = 0;
+	for (auto ally : layer->_CharacterArray)
+	{
+		if (!ally || ally == this || ally->getGroup() == getGroup())
+			continue;
+		if (!ally->isPlayerOrCom())
+			continue;
+
+		++allyCount;
+		if (ally->_state == State::DEAD)
+			++deadAllyCount;
+	}
+	const bool allAlliesDead = allyCount > 0 && deadAllyCount == allyCount;
+
+	float direction = 0.0f;
+	const float hpPercent = getHpPercent();
+
+	if (hpPercent < 0.30f && !nearbyEnemies.empty())
+	{
+		// Desperation: face the last own tower and run all the way to heal.
+		direction = baseX >= getPositionX() ? 1.0f : -1.0f;
+		_isTacticalRetreating = true;
+		_isTacticalRepositioning = false;
+		_tacticalTargetX = baseX;
+	}
+	else if (hpPercent >= 0.30f && allAlliesDead && nearbyEnemies.size() >= 2)
+	{
+		// Outnumbered but healthy: only make a short safe-distance dash.
+		enemyCenterX /= static_cast<float>(nearbyEnemies.size());
+		direction = getPositionX() <= enemyCenterX ? -1.0f : 1.0f;
+
+		float safeX = enemyCenterX + direction * kTacticalRepositionDistance;
+		const float gap = std::fabs(safeX - enemyCenterX);
+		if (gap < kTacticalRepositionMinGap)
+			safeX = enemyCenterX + direction * kTacticalRepositionMinGap;
+		else if (gap > kTacticalRepositionMaxGap)
+			safeX = enemyCenterX + direction * kTacticalRepositionMaxGap;
+
+		safeX = MIN(mapWidth, MAX(0.0f, safeX));
+		_isTacticalRepositioning = true;
+		_isTacticalRetreating = false;
+		_tacticalTargetX = safeX;
+	}
+
+	if (direction == 0.0f)
+		return false;
+
+	_isFlipped = direction < 0.0f;
+	setFlipX(_isFlipped);
+	// Feed dash() the intended horizontal direction even if the bot was in
+	// WALK state with stale velocity from chasing a target.
+	_velocity = Vec2(direction * _walkSpeed * kSpeedBase, 0.0f);
+	dash();
+	return true;
+}
+
 void CharacterBase::setAI(float dt)
 {
+	if (tryTacticalDash())
+		return;
+
 	// Base fallback for units that do not override setAI(): never stay idle
 	// while a reachable target is out of range.
 	advanceTowardsTargetOrTower();

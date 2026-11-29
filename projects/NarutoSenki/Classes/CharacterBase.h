@@ -89,6 +89,11 @@ public:
 	float				_dashTimer;
 	cocos2d::CCPoint	_dashVelocity;
 
+	// Tactical AI dash follow-up state (AI heroes only).
+	bool				_isTacticalRetreating;   // HP-critical: run to own heal tower.
+	bool				_isTacticalRepositioning; // Outnumbered: short safe-distance move.
+	float				_tacticalTargetX;
+
 	bool				_isAI;
 	bool				_isControlled;
 
@@ -687,6 +692,7 @@ protected:
 	CharacterBase *getLowestHpEnemyHero(float maxDistance = 800.0f) const;
 	bool selectFocusFireTarget(float maxDistance = 800.0f);
 	bool isTargetWithinAttackRange(CharacterBase *target);
+	bool tryTacticalDash();
 	void advanceTowardsTargetOrTower();
 	bool isTeammateCastingOugiNearTarget(CharacterBase *target, float radius = 180.0f) const;
 	bool canCastOugiSafely(CharacterBase *target) const;

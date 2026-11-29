@@ -561,6 +561,10 @@ public:
 	/** Perform default AI logic (Hero::perform) */
 	virtual void setAI(float dt)
 	{
+		// Tactical escape (critical HP / outnumbered) overrides normal AI.
+		if (tryTacticalDash())
+			return;
+
 		// Not check nullable reference
 		aiHandler();
 		// If perform() left the hero idle while the target is still out of

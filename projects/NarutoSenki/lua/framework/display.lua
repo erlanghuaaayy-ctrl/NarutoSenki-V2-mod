@@ -114,9 +114,7 @@ if CONFIG_SCREEN_AUTOSCALE then
         printError(string.format("display - invalid CONFIG_SCREEN_AUTOSCALE \"%s\"", CONFIG_SCREEN_AUTOSCALE))
     end
 
-    -- Keep the same FIXED_HEIGHT policy as AppDelegate so hitboxes and
-    -- map coordinates do not shift after the Lua framework initialises.
-    glview:setDesignResolutionSize(CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, kResolutionFixedHeight)
+    glview:setDesignResolutionSize(CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, kResolutionNoBorder)
 end
 
 local winSize = sharedDirector:getWinSize()

@@ -156,12 +156,12 @@ bool AppDelegate::applicationDidFinishLaunching()
 	Director *pDirector = Director::sharedDirector();
 
 	pDirector->setOpenGLView(eglView);
-	eglView->setDesignResolutionSize(570, 320, kResolutionFixedHeight);
+	// eglView->setDesignResolutionSize(480, 320, kResolutionFixedHeight);
 
 	// turn on display FPS
 	pDirector->setDisplayStats(false);
 
-	// Fixed 60 FPS step; movement code integrates with the engine dt.
+	// set FPS. the default value is 1.0/60 if you don't call this
 	pDirector->setAnimationInterval(1.0 / 60);
 
 	Internal::initAllSystems();
