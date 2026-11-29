@@ -97,7 +97,16 @@ bool AppDelegate::applicationDidFinishLaunching()
 #endif
 
 	auto eglView = GLView::sharedOpenGLView();
+	if (!eglView)
+	{
+		CCLOGERROR("OpenGL view is not available; cannot finish application launch");
+		return false;
+	}
 
+	// Resolution/design size is configured in lua/framework/display.lua for
+	// every platform (including Android).  Do not add a competing
+	// setDesignResolutionSize() here: a second policy would desynchronise
+	// winSize from the scale factors used by the Lua UI and C++ HUD.
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_LINUX) || (CC_TARGET_PLATFORM == CC_PLATFORM_WIN32) || (CC_TARGET_PLATFORM == CC_PLATFORM_MAC)
 	// get window settings
 	pEngine->executeScriptFile(FileUtils::sharedFileUtils()->fullPathForFilename("window.lua").c_str());

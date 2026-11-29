@@ -31,7 +31,8 @@ public:
 
 	void onCharacterInit(CharacterBase *c)
 	{
-		if (!isAddCallback && !getGameLayer()->isHUDInit())
+		GameLayer *game = getGameLayer();
+		if (!isAddCallback && game && !game->isHUDInit())
 		{
 			// NOTE: Following code won't get correct value
 			// Because this function `onCharacterInit` is not in current stack
@@ -54,6 +55,9 @@ public:
 						return;
 					for (auto hero : layer->_CharacterArray)
 					{
+						if (!hero)
+							continue;
+
 						hero->setCoin(3000);
 						hero->setEXP(2500);
 						for (int i = 1; i < 6; i++)
@@ -62,14 +66,16 @@ public:
 						hero->increaseAllCkrs(25000);
 						hero->setRebornTime(10);
 
-						if (hero->isPlayer())
+						HudLayer *hud = layer->getHudLayer();
+						if (hero->isPlayer() && hud)
 						{
-							layer->getHudLayer()->setEXPLose();
-							layer->getHudLayer()->coinLabel->setString(to_cstr(hero->getCoin()));
-							if (!hero->isEnableSkill04())
-								layer->getHudLayer()->skill4Button->setLock();
-							if (!hero->isEnableSkill05())
-								layer->getHudLayer()->skill5Button->setLock();
+							hud->setEXPLose();
+							if (hud->coinLabel)
+								hud->coinLabel->setString(to_cstr(hero->getCoin()));
+							if (!hero->isEnableSkill04() && hud->skill4Button)
+								hud->skill4Button->setLock();
+							if (!hero->isEnableSkill05() && hud->skill5Button)
+								hud->skill5Button->setLock();
 						}
 					}
 				});

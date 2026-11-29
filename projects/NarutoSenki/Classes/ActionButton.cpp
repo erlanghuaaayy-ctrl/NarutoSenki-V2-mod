@@ -32,7 +32,11 @@ bool ActionButton::init(const string &szImage)
 {
 	RETURN_FALSE_IF(!Sprite::init());
 
-	initWithSpriteFrameName(szImage.c_str());
+	if (!initWithSpriteFrameName(szImage.c_str()))
+	{
+		CCLOGERROR("Missing action button frame: %s", szImage.c_str());
+		return false;
+	}
 	setAnchorPoint(Vec2(0, 0));
 
 	return true;
@@ -63,7 +67,7 @@ bool ActionButton::containsTouchLocation(Touch *touch)
 
 bool ActionButton::ccTouchBegan(Touch *touch, Event *event)
 {
-	if (!containsTouchLocation(touch) || _delegate->_isAllButtonLocked)
+	if (!_delegate || !containsTouchLocation(touch) || _delegate->_isAllButtonLocked)
 	{
 		return false;
 	}
@@ -74,7 +78,7 @@ bool ActionButton::ccTouchBegan(Touch *touch, Event *event)
 
 void ActionButton::ccTouchEnded(Touch *touch, Event *event)
 {
-	if (_abType == NAttack)
+	if (_abType == NAttack && _delegate)
 		_delegate->attackButtonRelease();
 }
 
@@ -103,6 +107,9 @@ void ActionButton::click()
 
 bool ActionButton::isCanClick()
 {
+	if (!_delegate)
+		return false;
+
 	// recorde current time sec format;
 
 	// cc_timeval timeVal;
@@ -128,7 +135,9 @@ bool ActionButton::isCanClick()
 			// isSkillFinish consider the AttackAction is done or not to prevent the skill invalid release
 			if (_abType == Item1)
 			{
-				if (!_delegate->ougisLayer && getTimeCount() == 0 && !_isLock && getGameLayer()->currentPlayer->getState() != State::DEAD)
+				GameLayer *game = getGameLayer();
+				if (!_delegate->ougisLayer && getTimeCount() == 0 && !_isLock && game &&
+					game->currentPlayer && game->currentPlayer->getState() != State::DEAD)
 				{
 					if (_delegate->offCoin(_cost))
 					{
@@ -148,7 +157,9 @@ bool ActionButton::isCanClick()
 			{
 				if (!_delegate->ougisLayer && getTimeCount() == 0 && !_isLock)
 				{
-					if (_gearType == GearType::Gear06 && getGameLayer()->currentPlayer->getState() != State::DEAD)
+					GameLayer *game = getGameLayer();
+					if (_gearType == GearType::Gear06 && game && game->currentPlayer &&
+						game->currentPlayer->getState() != State::DEAD)
 					{
 						return true;
 					}
@@ -198,6 +209,9 @@ bool ActionButton::isCanClick()
 
 void ActionButton::beganAnimation(bool isLock)
 {
+	if (!_delegate)
+		return;
+
 	// record the click time
 	cc_timeval timeVal;
 	CCTime::gettimeofdayCocos2d(&timeVal, 0);
@@ -223,32 +237,37 @@ void ActionButton::beganAnimation(bool isLock)
 		if (_abType != Item1)
 		{
 			cdLabel = CCLabelBMFont::create(to_cstr(getCD() / 1000), Fonts::Default);
-
+			if (cdLabel)
+			{
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_LINUX || CC_TARGET_PLATFORM == CC_PLATFORM_WIN32 || CC_TARGET_PLATFORM == CC_PLATFORM_MAC)
-			cdLabel->setScale(0.3f);
-			cdLabel->setPosition(Vec2(getPositionX() + getContentSize().width * getScale() / 2,
-									  getPositionY() + getContentSize().height * getScale() / 2));
+				cdLabel->setScale(0.3f);
+				cdLabel->setPosition(Vec2(getPositionX() + getContentSize().width * getScale() / 2,
+										  getPositionY() + getContentSize().height * getScale() / 2));
 #else
-			cdLabel->setScale(0.4f);
-			cdLabel->setPosition(Vec2(getPositionX() + getContentSize().width / 2,
-									  getPositionY() + getContentSize().height / 2));
+				cdLabel->setScale(0.4f);
+				cdLabel->setPosition(Vec2(getPositionX() + getContentSize().width / 2,
+										  getPositionY() + getContentSize().height / 2));
 #endif
-
-			_delegate->addChild(cdLabel, 200);
+				_delegate->addChild(cdLabel, 200);
+			}
 		}
 		schedule(schedule_selector(ActionButton::updateCDLabel), 1.0f);
 
 		markSprite->stopAllActions();
-		markSprite->runAction(_freezeAction);
+		if (_freezeAction)
+			markSprite->runAction(_freezeAction);
 	}
 }
 
 void ActionButton::setGearType(GearType type)
 {
 	auto gearIcon = Sprite::createWithSpriteFrameName(format("gear_{:02d}.png", (int)type).c_str());
-	gearIcon->setScale(0.85f);
-	gearIcon->setPosition(Vec2(18, 18));
-	addChild(gearIcon);
+	if (gearIcon)
+	{
+		gearIcon->setScale(0.85f);
+		gearIcon->setPosition(Vec2(18, 18));
+		addChild(gearIcon);
+	}
 	_gearType = type;
 
 	if (gearSign)
@@ -260,7 +279,7 @@ void ActionButton::setGearType(GearType type)
 
 void ActionButton::updateCDLabel(float dt)
 {
-	if (!_delegate->ougisLayer)
+	if (_delegate && !_delegate->ougisLayer)
 	{
 		if (getTimeCount() > 1000)
 		{
@@ -286,8 +305,18 @@ void ActionButton::updateCDLabel(float dt)
 
 void ActionButton::setMarkSprite(const char *mark)
 {
+	if (!_delegate || !mark)
+		return;
+
 	auto tmpSprite = Sprite::createWithSpriteFrameName(mark);
+	if (!tmpSprite)
+	{
+		CCLOGERROR("Missing action button mark frame: %s", mark);
+		return;
+	}
 	markSprite = ProgressTimer::create(tmpSprite);
+	if (!markSprite)
+		return;
 	markSprite->setType(kCCProgressTimerTypeRadial);
 
 	markSprite->setReverseDirection(true);
@@ -301,29 +330,34 @@ void ActionButton::setMarkSprite(const char *mark)
 
 	if (_abType == GearBtn)
 	{
-		if (getGameLayer()->_enableGear)
+		GameLayer *game = getGameLayer();
+		if (game && game->_enableGear)
 		{
 			gearSign = Sprite::createWithSpriteFrameName("gearsign.png");
-			gearSign->setPosition(Vec2(getPositionX() + 17, getPositionY() + 17));
-			_delegate->addChild(gearSign, 500);
+			if (gearSign)
+			{
+				gearSign->setPosition(Vec2(getPositionX() + 17, getPositionY() + 17));
+				_delegate->addChild(gearSign, 500);
+			}
 		}
 	}
 }
 
 void ActionButton::setOugisMark()
 {
+	if (!_delegate)
+		return;
+
 	ougismarkSprite = Sprite::createWithSpriteFrameName("skill_freeze.png");
+	if (!ougismarkSprite)
+		return;
 	ougismarkSprite->setPosition(getPosition());
 	ougismarkSprite->setAnchorPoint(Vec2(0, 0));
 	_delegate->addChild(ougismarkSprite, 500);
-	if (_abType == OUGIS1)
-	{
-		lockLabel1 = CCLabelBMFont::create("LV2", Fonts::Default);
-	}
-	else
-	{
-		lockLabel1 = CCLabelBMFont::create("LV4", Fonts::Default);
-	}
+
+	lockLabel1 = CCLabelBMFont::create(_abType == OUGIS1 ? "LV2" : "LV4", Fonts::Default);
+	if (!lockLabel1)
+		return;
 
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_LINUX || CC_TARGET_PLATFORM == CC_PLATFORM_WIN32 || CC_TARGET_PLATFORM == CC_PLATFORM_MAC)
 	ougismarkSprite->setScale(DESKTOP_UI_SCALE);
@@ -341,12 +375,28 @@ void ActionButton::setOugisMark()
 
 void ActionButton::setProgressMark()
 {
+	if (!_delegate)
+		return;
+
 	clipper = ClippingNode::create();
+	if (!clipper)
+		return;
+
 	auto stencil = Sprite::createWithSpriteFrameName("icon_bg1.png");
+	if (!stencil)
+	{
+		clipper = nullptr;
+		return;
+	}
 	stencil->setAnchorPoint(Vec2(0, 0));
 	clipper->setStencil(stencil);
 
 	proressmarkSprite = Sprite::createWithSpriteFrameName("icon_bg2.png");
+	if (!proressmarkSprite)
+	{
+		clipper = nullptr;
+		return;
+	}
 
 	clipper->setPosition(getPosition());
 	clipper->addChild(proressmarkSprite);
@@ -357,27 +407,33 @@ void ActionButton::setProgressMark()
 	_delegate->addChild(clipper, -50);
 
 	proressblinkSprite = Sprite::createWithSpriteFrameName("icon_bg3.png");
+	if (!proressblinkSprite)
+		return;
 	proressblinkSprite->setPosition(getPosition());
 	proressblinkSprite->setPosition(Vec2(proressmarkSprite->getContentSize().width / 2, proressmarkSprite->getContentSize().height / 2));
 
 	auto fd = FadeOut::create(0.2f);
-	proressblinkSprite->runAction(RepeatForever::create(fd));
+	auto blinkAction = RepeatForever::create(fd);
+	if (blinkAction)
+		proressblinkSprite->runAction(blinkAction);
 	clipper->addChild(proressblinkSprite, 50);
 
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_LINUX || CC_TARGET_PLATFORM == CC_PLATFORM_WIN32 || CC_TARGET_PLATFORM == CC_PLATFORM_MAC)
 	clipper->setScale(0.8f);
 #endif
 
+	progressPointSprite = Sprite::createWithSpriteFrameName(_abType == OUGIS1 ? "icon_bg4.png" : "icon_bg5.png");
+	if (!progressPointSprite)
+		return;
+
 	if (_abType == OUGIS1)
 	{
-		progressPointSprite = Sprite::createWithSpriteFrameName("icon_bg4.png");
 		proressmarkSprite->setRotation(-50);
 		proressblinkSprite->setRotation(-50);
 		progressPointSprite->setPosition(getPosition());
 	}
 	else
 	{
-		progressPointSprite = Sprite::createWithSpriteFrameName("icon_bg5.png");
 		proressmarkSprite->setRotation(-85);
 		proressblinkSprite->setRotation(-85);
 		progressPointSprite->setPosition(Vec2(getPositionX() + 1, getPositionY()));
@@ -391,25 +447,28 @@ void ActionButton::setProgressMark()
 
 	auto fd2 = FadeOut::create(0.5f);
 	proressblinkMask = Sprite::createWithSpriteFrameName("icon_bg6.png");
+	if (!proressblinkMask)
+		return;
 	proressblinkMask->setPosition(getPosition());
 	proressblinkMask->setAnchorPoint(Vec2(0, 0));
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_LINUX || CC_TARGET_PLATFORM == CC_PLATFORM_WIN32 || CC_TARGET_PLATFORM == CC_PLATFORM_MAC)
 	proressblinkMask->setScale(0.8f);
 #endif
-	proressblinkMask->runAction(RepeatForever::create(fd2));
+	auto maskAction = RepeatForever::create(fd2);
+	if (maskAction)
+		proressblinkMask->runAction(maskAction);
 
 	_delegate->addChild(proressblinkMask, 200);
 
-	if (_abType == OUGIS2)
+	if (_abType == OUGIS2 && _delegate->skill4Button)
 	{
-		if (_delegate->skill4Button)
+		if (_delegate->skill4Button->proressblinkMask && !_delegate->skill4Button->_isLock)
 		{
-			if (_delegate->skill4Button->proressblinkMask && !_delegate->skill4Button->_isLock)
-			{
-				_delegate->skill4Button->proressblinkMask->stopAllActions();
-				auto fd3 = FadeOut::create(0.5f);
-				_delegate->skill4Button->proressblinkMask->runAction(RepeatForever::create(fd3));
-			}
+			_delegate->skill4Button->proressblinkMask->stopAllActions();
+			auto fd3 = FadeOut::create(0.5f);
+			auto action3 = RepeatForever::create(fd3);
+			if (action3)
+				_delegate->skill4Button->proressblinkMask->runAction(action3);
 		}
 	}
 }
@@ -420,8 +479,11 @@ void ActionButton::updateProgressMark()
 	// uint32_t ckr = 100;
 	// float result = -1    * ckr; //=> 4294967196
 	// float result = -1.0f * ckr; //=> -100
-	int ckr = getGameLayer()->currentPlayer->getCKR();
-	int ckr2 = getGameLayer()->currentPlayer->getCKR2();
+	GameLayer *game = getGameLayer();
+	if (!game || !game->currentPlayer)
+		return;
+	int ckr = game->currentPlayer->getCKR();
+	int ckr2 = game->currentPlayer->getCKR2();
 
 	if (_abType == OUGIS1)
 	{
@@ -472,7 +534,7 @@ void ActionButton::updateProgressMark()
 		}
 		else
 		{
-			if (proressblinkSprite)
+			if (proressmarkSprite)
 				proressmarkSprite->setRotation(-180);
 
 			if (proressblinkSprite)

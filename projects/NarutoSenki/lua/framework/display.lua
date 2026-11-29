@@ -71,14 +71,27 @@ local sharedAnimationCache   = CCAnimationCache:sharedAnimationCache()
 
 -- check device screen size
 local glview = sharedDirector:getOpenGLView()
-local size = glview:getFrameSize()
-display.sizeInPixels = {width = size.width, height = size.height}
+local size = glview and glview:getFrameSize() or nil
+local w = size and size.width or 0
+local h = size and size.height or 0
 
-local w = display.sizeInPixels.width
-local h = display.sizeInPixels.height
+-- A zero/NaN frame size can be reported while the surface is recreated after
+-- a fullscreen/orientation switch.  Never let that reach the divisions below.
+local function isValidSize(value)
+    return type(value) == "number" and value > 0 and value == value and value ~= math.huge
+end
 
-if CONFIG_SCREEN_WIDTH == nil or CONFIG_SCREEN_HEIGHT == nil then
+if not isValidSize(w) or not isValidSize(h) then
+    w = isValidSize(CONFIG_SCREEN_WIDTH) and CONFIG_SCREEN_WIDTH or 570
+    h = isValidSize(CONFIG_SCREEN_HEIGHT) and CONFIG_SCREEN_HEIGHT or 320
+end
+
+display.sizeInPixels = {width = w, height = h}
+
+if not isValidSize(CONFIG_SCREEN_WIDTH) then
     CONFIG_SCREEN_WIDTH = w
+end
+if not isValidSize(CONFIG_SCREEN_HEIGHT) then
     CONFIG_SCREEN_HEIGHT = h
 end
 
@@ -99,8 +112,11 @@ if CONFIG_SCREEN_AUTOSCALE then
         scaleX, scaleY = CONFIG_SCREEN_AUTOSCALE_CALLBACK(w, h, device.model)
     end
 
-    if not scaleX or not scaleY then
+    if not isValidSize(scaleX) or not isValidSize(scaleY) then
         scaleX, scaleY = w / CONFIG_SCREEN_WIDTH, h / CONFIG_SCREEN_HEIGHT
+    end
+    if not isValidSize(scaleX) or not isValidSize(scaleY) then
+        scaleX, scaleY = 1.0, 1.0
     end
 
     if CONFIG_SCREEN_AUTOSCALE == "FIXED_WIDTH" then
@@ -112,6 +128,15 @@ if CONFIG_SCREEN_AUTOSCALE then
     else
         scale = 1.0
         printError(string.format("display - invalid CONFIG_SCREEN_AUTOSCALE \"%s\"", CONFIG_SCREEN_AUTOSCALE))
+    end
+
+    -- A bad callback result must not produce an infinite design width (which
+    -- would later blow up sprite positions and camera clamping in C++).
+    if not isValidSize(CONFIG_SCREEN_WIDTH) then
+        CONFIG_SCREEN_WIDTH = w
+    end
+    if not isValidSize(CONFIG_SCREEN_HEIGHT) then
+        CONFIG_SCREEN_HEIGHT = h
     end
 
     -- Full-bleed on wide devices: CONFIG_SCREEN_WIDTH was already recalculated

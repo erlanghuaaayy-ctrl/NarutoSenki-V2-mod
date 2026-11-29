@@ -59,15 +59,17 @@ public:
 	GameLayer();
 	~GameLayer();
 
-	TMXTiledMap *currentMap;
-	CharacterBase *currentPlayer;
+	// Raw pointers are default-initialised here so a failed create()/load can
+	// never leave a garbage pointer that looks valid during match loading.
+	TMXTiledMap *currentMap = nullptr;
+	CharacterBase *currentPlayer = nullptr;
 
 	uint32_t _second;
 	uint32_t _minute;
 	int mapId;
 
-	const char *kName;
-	const char *aName;
+	const char *kName = nullptr;
+	const char *aName = nullptr;
 	int kEXPBound;
 	int aEXPBound;
 
@@ -92,10 +94,10 @@ public:
 	PROP_UInt(totalKills, TotalKills);
 	PROP_UInt(totalTime, TotalTime);
 
-	SpriteBatchNode *skillEffectBatch;
-	SpriteBatchNode *damageEffectBatch;
-	SpriteBatchNode *bulletBatch;
-	SpriteBatchNode *shadowBatch;
+	SpriteBatchNode *skillEffectBatch = nullptr;
+	SpriteBatchNode *damageEffectBatch = nullptr;
+	SpriteBatchNode *bulletBatch = nullptr;
+	SpriteBatchNode *shadowBatch = nullptr;
 
 	bool init();
 	void initTileMap();
@@ -141,9 +143,9 @@ public:
 	void setOugis(CharacterBase *sender);
 	void removeOugis();
 
-	CharacterBase *ougisChar;
-	CharacterBase *controlChar;
-	Layer *blend;
+	CharacterBase *ougisChar = nullptr;
+	CharacterBase *controlChar = nullptr;
+	Layer *blend = nullptr;
 
 	void onLeft();
 
@@ -165,7 +167,7 @@ public:
 
 	bool _isGear;
 	bool _isPause;
-	GearLayer *_gearLayer;
+	GearLayer *_gearLayer = nullptr;
 
 	void clearAllFlogsMainTarget(CharacterBase *target);
 	void clearAllUnitsMainTarget(CharacterBase *target);

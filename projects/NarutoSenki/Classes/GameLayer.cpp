@@ -21,8 +21,12 @@ void BattleRuntimeSystem::onGameStart(GameLayer *layer, bool skipInitFlogs, floa
 		return;
 
 	layer->_isStarted = true;
-	layer->getHudLayer()->openingSprite->removeFromParent();
-	layer->getHudLayer()->openingSprite = nullptr;
+	HudLayer *hud = layer->getHudLayer();
+	if (hud && hud->openingSprite)
+	{
+		hud->openingSprite->removeFromParent();
+		hud->openingSprite = nullptr;
+	}
 	layer->schedule(schedule_selector(GameLayer::updateGameTime), 1.0f);
 	layer->schedule(schedule_selector(GameLayer::checkBackgroundMusic), 2.0f);
 	if (!skipInitFlogs)
@@ -53,13 +57,15 @@ void BattleRuntimeSystem::updateGameTime(GameLayer *layer) const
 		layer->_second = 0;
 	}
 	auto tempTime = format("{:02d}:{:02d}", layer->_minute, layer->_second);
-	layer->getHudLayer()->gameClock->setString(tempTime.c_str());
+	HudLayer *hud = layer->getHudLayer();
+	if (hud && hud->gameClock)
+		hud->gameClock->setString(tempTime.c_str());
 	layer->setTotalTime(layer->getTotalTime() + 1);
 }
 
 void BattleRuntimeSystem::updateViewPoint(GameLayer *layer) const
 {
-	if (!layer || !layer->currentPlayer)
+	if (!layer || !layer->currentPlayer || !layer->currentMap)
 		return;
 
 	Vec2 playerPoint;
@@ -70,11 +76,19 @@ void BattleRuntimeSystem::updateViewPoint(GameLayer *layer) const
 	else
 		playerPoint = layer->currentPlayer->getPosition();
 
-	int x = MAX(playerPoint.x, winSize.width / 2);
-	int y = MAX(playerPoint.y, winSize.width / 2);
-	x = MIN(x, (layer->currentMap->getMapSize().width * layer->currentMap->getTileSize().width) - winSize.width / 2);
-	y = MIN(y, (layer->currentMap->getMapSize().height * layer->currentMap->getTileSize().height) - winSize.height / 2);
-	layer->setPosition(Vec2(winSize.width / 2, y) - Vec2(x, y));
+	// Design width is dynamic on fullscreen devices.  Clamp against the real
+	// TMX pixel size (and against the smaller half-viewport) so a wider design
+	// resolution can never push the camera outside the loaded tile map.
+	const CCSize mapSize = layer->currentMap->getMapSize();
+	const CCSize tileSize = layer->currentMap->getTileSize();
+	const float halfW = MIN(winSize.width / 2.0f, mapSize.width * tileSize.width / 2.0f);
+	const float halfH = MIN(winSize.height / 2.0f, mapSize.height * tileSize.height / 2.0f);
+	if (halfW <= 0.0f || halfH <= 0.0f)
+		return;
+
+	const float x = MIN(MAX(playerPoint.x, halfW), mapSize.width * tileSize.width - halfW);
+	const float y = MIN(MAX(playerPoint.y, halfH), mapSize.height * tileSize.height - halfH);
+	layer->setPosition(Vec2(winSize.width / 2.0f - x, winSize.height / 2.0f - y));
 }
 
 void SpawnSystem::initMatchUnits(GameLayer *layer) const
@@ -93,6 +107,7 @@ GameLayer::GameLayer()
 	_spawnSystem = std::make_unique<SpawnSystem>();
 	_sessionState = std::make_unique<SessionState>();
 
+	_hudLayer = nullptr;
 	mapId = 0;
 
 	_isAttackButtonRelease = true;
@@ -203,15 +218,27 @@ bool GameLayer::isHUDInit()
 
 void GameLayer::initTileMap()
 {
+	if (currentMap)
+	{
+		currentMap->removeFromParent();
+		currentMap = nullptr;
+	}
+
 	setRand();
 	int mapCount = getMapCount();
-	if (mapCount == 0)
+	if (mapCount <= 0)
 	{
 		CCMessageBox("Not found any map", "[Error] Not found any map");
 		return;
 	}
 	mapId = random(mapCount) + 1;
 	currentMap = TMXTiledMap::create(GetMapPath(mapId));
+	if (!currentMap)
+	{
+		CCLOGERROR("Failed to create TMXTiledMap: %s", GetMapPath(mapId));
+		mapId = 0;
+		return;
+	}
 	addChild(currentMap, kMapOrder);
 }
 
@@ -222,6 +249,11 @@ void GameLayer::initGard()
 	auto guardianName = index == 0 ? GuardianEnum::Roshi : GuardianEnum::Han;
 	auto guardianGroup = playerGroup == Group::Konoha ? Group::Akatsuki : Group::Konoha;
 	auto guardian = Provider::create(guardianName, Role::Com, guardianGroup);
+	if (!guardian)
+	{
+		CCLOGERROR("Failed to create guardian: %s", guardianName);
+		return;
+	}
 
 	if (playerGroup == Group::Konoha)
 	{
@@ -246,7 +278,8 @@ void GameLayer::initGard()
 	guardian->doAI();
 
 	_CharacterArray.push_back(guardian);
-	_hudLayer->addMapIcon();
+	if (_hudLayer)
+		_hudLayer->addMapIcon();
 
 	_hasSpawnedGuardian = true;
 }
@@ -265,6 +298,11 @@ void GameLayer::initHeros()
 	addSprites("UI/hpBar/hpBar.plist");
 
 	auto handler = getGameModeHandler();
+	if (!handler)
+	{
+		CCLOGERROR("Game mode handler is not available");
+		return;
+	}
 	auto herosDataVector = handler->getHerosArray();
 
 	_isOugis2Game = true;
@@ -276,9 +314,14 @@ void GameLayer::initHeros()
 		return;
 	}
 	CCArray *objectArray = group->getObjects();
+	if (!objectArray || objectArray->count() == 0)
+	{
+		CCLOGERROR("Map 'object' layer has no spawn objects");
+		return;
+	}
 
-	// 4v4 spawn layout
-	if (is4V4Mode)
+	// 4v4 spawn layout.  A smaller roster would make at() throw and abort.
+	if (is4V4Mode && herosDataVector.size() >= 5)
 	{
 		auto &hero1 = herosDataVector.at(0);
 		auto &hero5 = herosDataVector.at(4);
@@ -288,6 +331,11 @@ void GameLayer::initHeros()
 
 		hero5.setSpawnPoint(getCustomSpawnPoint(hero5));
 		addHero(hero5, 5);
+	}
+	else if (is4V4Mode)
+	{
+		CCLOGERROR("4v4 mode requires at least 5 heroes, got %zu", herosDataVector.size());
+		is4V4Mode = false;
 	}
 
 	int i = 0;
@@ -308,11 +356,23 @@ void GameLayer::initHeros()
 				mapPos -= MapPosCount;
 		}
 
+		if (mapPos < 0 || mapPos >= static_cast<int>(objectArray->count()))
+		{
+			CCLOGERROR("Spawn index %d outside 'object' layer (count %u)", mapPos, objectArray->count());
+			continue;
+		}
+
 		Ref *mapObject = objectArray->objectAtIndex(mapPos);
-		auto mapdict = (CCDictionary *)mapObject;
-		int x = ((CCString *)mapdict->objectForKey("x"))->intValue();
-		int y = ((CCString *)mapdict->objectForKey("y"))->intValue();
-		data.setSpawnPoint(Vec2(x, y));
+		auto mapdict = dynamic_cast<CCDictionary *>(mapObject);
+		auto xValue = mapdict ? dynamic_cast<CCString *>(mapdict->objectForKey("x")) : nullptr;
+		auto yValue = mapdict ? dynamic_cast<CCString *>(mapdict->objectForKey("y")) : nullptr;
+		if (!xValue || !yValue)
+		{
+			CCLOGERROR("Malformed spawn object at index %d", mapPos);
+			continue;
+		}
+
+		data.setSpawnPoint(Vec2(xValue->intValue(), yValue->intValue()));
 
 		if (is4V4Mode)
 		{
@@ -344,6 +404,11 @@ Hero *GameLayer::addHero(const HeroData &data, int charId)
 Hero *GameLayer::addHero(const string &name, Role role, Group group, Vec2 spawnPoint, int charId)
 {
 	auto hero = Provider::create(name, role, group);
+	if (!hero)
+	{
+		CCLOGERROR("Failed to create hero: %s", name.c_str());
+		return nullptr;
+	}
 	if (hero->isPlayer())
 	{
 		currentPlayer = hero;
@@ -372,7 +437,8 @@ Hero *GameLayer::addHero(const string &name, Role role, Group group, Vec2 spawnP
 
 void GameLayer::playGameOpeningAnimation(float dt)
 {
-	getHudLayer()->playGameOpeningAnimation();
+	if (getHudLayer())
+		getHudLayer()->playGameOpeningAnimation();
 
 	setRand();
 	auto path = random(2) == 0 ? "Audio/Menu/battle_start1.ogg" : "Audio/Menu/battle_start.ogg";
@@ -459,26 +525,52 @@ void GameLayer::addFlog(float dt)
 
 void GameLayer::initTower()
 {
+	if (!currentMap)
+		return;
+
 	addSprites(format("Unit/Tower/Tower{}.plist", mapId));
 
 	TMXObjectGroup *metaGroup = currentMap->objectGroupNamed("meta");
+	if (!metaGroup)
+	{
+		CCLOGERROR("Map is missing the 'meta' layer");
+		return;
+	}
 	CCArray *metaArray = metaGroup->getObjects();
+	if (!metaArray)
+		return;
+
 	Ref *pObject;
 	int i = 0;
 
 	CCARRAY_FOREACH(metaArray, pObject)
 	{
-		auto dict = (CCDictionary *)pObject;
+		auto dict = dynamic_cast<CCDictionary *>(pObject);
+		auto xValue = dict ? dynamic_cast<CCString *>(dict->objectForKey("x")) : nullptr;
+		auto yValue = dict ? dynamic_cast<CCString *>(dict->objectForKey("y")) : nullptr;
+		auto widthValue = dict ? dynamic_cast<CCString *>(dict->objectForKey("width")) : nullptr;
+		auto heightValue = dict ? dynamic_cast<CCString *>(dict->objectForKey("height")) : nullptr;
+		auto nameValue = dict ? dynamic_cast<CCString *>(dict->objectForKey("name")) : nullptr;
+		if (!xValue || !yValue || !widthValue || !heightValue || !nameValue)
+		{
+			CCLOGERROR("Malformed tower object at index %d", i);
+			continue;
+		}
 
-		int metaX = ((CCString *)dict->objectForKey("x"))->intValue();
-		int metaY = ((CCString *)dict->objectForKey("y"))->intValue();
+		int metaX = xValue->intValue();
+		int metaY = yValue->intValue();
 
-		int metaWidth = ((CCString *)dict->objectForKey("width"))->intValue();
-		int metaHeight = ((CCString *)dict->objectForKey("height"))->intValue();
+		int metaWidth = widthValue->intValue();
+		int metaHeight = heightValue->intValue();
 
-		auto name = ((CCString *)dict->objectForKey("name"))->m_sString;
+		auto name = nameValue->m_sString;
 
 		Tower *tower = Tower::create();
+		if (!tower)
+		{
+			CCLOGERROR("Failed to create tower: %s", name.c_str());
+			continue;
+		}
 		char towerName[7] = "abcdef";
 		strncpy(towerName, name.c_str(), 6);
 		if (is_same(towerName, kGroupKonoha))
@@ -510,7 +602,8 @@ void GameLayer::initTower()
 			tower->setHPValue(tower->getMaxHP(), false);
 		}
 		tower->setHPbar();
-		tower->_hpBar->setVisible(false);
+		if (tower->_hpBar)
+			tower->_hpBar->setVisible(false);
 		tower->idle();
 		addChild(tower, -tower->getPositionY());
 
@@ -523,15 +616,24 @@ void GameLayer::initEffects()
 {
 	addSprites("Effects/SkillEffect.plist");
 	skillEffectBatch = SpriteBatchNode::create("Effects/SkillEffect.png");
-	addChild(skillEffectBatch, kSkillEffectOrder);
+	if (skillEffectBatch)
+		addChild(skillEffectBatch, kSkillEffectOrder);
+	else
+		CCLOGERROR("Failed to create skill effect batch");
 
 	addSprites("Effects/DamageEffect.plist");
 	damageEffectBatch = SpriteBatchNode::create("Effects/DamageEffect.png");
-	addChild(damageEffectBatch, kDamageEffectOrder);
+	if (damageEffectBatch)
+		addChild(damageEffectBatch, kDamageEffectOrder);
+	else
+		CCLOGERROR("Failed to create damage effect batch");
 
 	addSprites("Effects/Shadows.plist");
 	shadowBatch = SpriteBatchNode::create("Effects/Shadows.png");
-	addChild(shadowBatch, kShadowOrder);
+	if (shadowBatch)
+		addChild(shadowBatch, kShadowOrder);
+	else
+		CCLOGERROR("Failed to create shadow batch");
 }
 
 void GameLayer::updateGameTime(float dt)
@@ -546,41 +648,51 @@ void GameLayer::updateViewPoint(float dt)
 
 void GameLayer::setTowerState(int charId)
 {
-	_hudLayer->setTowerState(charId);
+	if (_hudLayer)
+		_hudLayer->setTowerState(charId);
 }
 
 void GameLayer::updateHudSkillButtons()
 {
-	_hudLayer->updateSkillButtons();
+	if (_hudLayer)
+		_hudLayer->updateSkillButtons();
 }
 
 void GameLayer::setHPLose(float percent)
 {
-	_hudLayer->setHPLose(percent);
+	if (_hudLayer)
+		_hudLayer->setHPLose(percent);
 }
 
 void GameLayer::setCKRLose(bool isCRK2)
 {
-	_hudLayer->setCKRLose(isCRK2);
+	if (_hudLayer)
+		_hudLayer->setCKRLose(isCRK2);
 }
 
 void GameLayer::setReport(const string &slayer, const string &dead, uint32_t killNum)
 {
-	_hudLayer->setReport(slayer, dead, killNum);
+	if (_hudLayer)
+		_hudLayer->setReport(slayer, dead, killNum);
 }
 
 void GameLayer::resetStatusBar()
 {
-	_hudLayer->status_hpbar->setRotation(0);
+	if (_hudLayer && _hudLayer->status_hpbar)
+		_hudLayer->status_hpbar->setRotation(0);
 }
 
 void GameLayer::setCoin(const char *value)
 {
-	_hudLayer->setCoin(value);
+	if (_hudLayer)
+		_hudLayer->setCoin(value);
 }
 
 void GameLayer::removeOugisMark(int type)
 {
+	if (!_hudLayer)
+		return;
+
 	if (type == 1)
 	{
 		if (_hudLayer->skill4Button)
@@ -677,6 +789,9 @@ void GameLayer::checkTower()
 
 void GameLayer::clearDoubleClick()
 {
+	if (!_hudLayer || !_hudLayer->skill1Button)
+		return;
+
 	if (_hudLayer->skill1Button->getDoubleSkill() &&
 		_hudLayer->skill1Button->_clickNum >= 1)
 	{
@@ -687,7 +802,7 @@ void GameLayer::clearDoubleClick()
 
 void GameLayer::JoyStickRelease()
 {
-	if (currentPlayer->getState() == State::WALK)
+	if (currentPlayer && currentPlayer->getState() == State::WALK)
 	{
 		currentPlayer->idle();
 	}
@@ -695,7 +810,7 @@ void GameLayer::JoyStickRelease()
 
 void GameLayer::JoyStickUpdate(Vec2 direction)
 {
-	if (!ougisChar)
+	if (!ougisChar && currentPlayer)
 	{
 		// CCLOG("x:%f,y:%f",direction.x,direction.y);
 		currentPlayer->walk(direction);
@@ -709,6 +824,9 @@ void GameLayer::attackButtonClick(ABType type)
 		_isAttackButtonRelease = false;
 	}
 
+	if (!currentPlayer)
+		return;
+
 	if (type == Item1)
 	{
 		currentPlayer->setItem(type);
@@ -721,7 +839,8 @@ void GameLayer::attackButtonClick(ABType type)
 
 void GameLayer::gearButtonClick(GearType type)
 {
-	currentPlayer->useGear(type);
+	if (currentPlayer)
+		currentPlayer->useGear(type);
 }
 
 void GameLayer::attackButtonRelease()
@@ -734,19 +853,29 @@ void GameLayer::onPause()
 	if (_isPause)
 		return;
 
-	_isPause = true;
-	RenderTexture *snapshoot = RenderTexture::create(winSize.width, winSize.height);
 	Scene *f = Director::sharedDirector()->getRunningScene();
-	Ref *pObject = f->getChildren()->objectAtIndex(0);
-	BGLayer *bg = (BGLayer *)pObject;
+	if (!f || !f->getChildren() || f->getChildren()->count() == 0)
+		return;
+	RenderTexture *snapshoot = RenderTexture::create(winSize.width, winSize.height);
+	if (!snapshoot)
+		return;
+
+	_isPause = true;
+	BGLayer *bg = dynamic_cast<BGLayer *>(f->getChildren()->objectAtIndex(0));
 	snapshoot->begin();
-	bg->visit();
+	if (bg)
+		bg->visit();
 
 	visit();
 	snapshoot->end();
 
 	Scene *pscene = Scene::create();
 	PauseLayer *layer = PauseLayer::create(snapshoot);
+	if (!pscene || !layer)
+	{
+		_isPause = false;
+		return;
+	}
 	pscene->addChild(layer);
 	Director::sharedDirector()->pushScene(pscene);
 }
@@ -775,20 +904,29 @@ void GameLayer::onGear()
 		return;
 	if (_isGear)
 		return;
-	_isGear = true;
-
-	RenderTexture *snapshoot = RenderTexture::create(winSize.width, winSize.height);
 	Scene *f = Director::sharedDirector()->getRunningScene();
-	Ref *pObject = f->getChildren()->objectAtIndex(0);
-	BGLayer *bg = (BGLayer *)pObject;
+	if (!f || !f->getChildren() || f->getChildren()->count() == 0)
+		return;
+	RenderTexture *snapshoot = RenderTexture::create(winSize.width, winSize.height);
+	if (!snapshoot)
+		return;
+
+	_isGear = true;
+	BGLayer *bg = dynamic_cast<BGLayer *>(f->getChildren()->objectAtIndex(0));
 	snapshoot->begin();
-	bg->visit();
+	if (bg)
+		bg->visit();
 
 	visit();
 	snapshoot->end();
 
 	Scene *pscene = Scene::create();
 	GearLayer *layer = GearLayer::create(snapshoot);
+	if (!pscene || !layer)
+	{
+		_isGear = false;
+		return;
+	}
 	_gearLayer = layer;
 	layer->updatePlayerGear();
 	pscene->addChild(layer);
@@ -810,19 +948,28 @@ void GameLayer::onGameOver(bool isWin)
 		Director::sharedDirector()->popScene();
 	}
 
-	RenderTexture *snapshoot = RenderTexture::create(winSize.width, winSize.height);
 	Scene *f = Director::sharedDirector()->getRunningScene();
-	Ref *pObject = f->getChildren()->objectAtIndex(0);
-	BGLayer *bg = (BGLayer *)pObject;
+	if (!f || !f->getChildren() || f->getChildren()->count() == 0)
+		return;
+	RenderTexture *snapshoot = RenderTexture::create(winSize.width, winSize.height);
+	if (!snapshoot)
+		return;
+
+	BGLayer *bg = dynamic_cast<BGLayer *>(f->getChildren()->objectAtIndex(0));
 	snapshoot->begin();
-	bg->visit();
+	if (bg)
+		bg->visit();
 	visit();
 	snapshoot->end();
 
-	getGameModeHandler()->Internal_GameOver();
+	auto handler = getGameModeHandler();
+	if (handler)
+		handler->Internal_GameOver();
 
 	Scene *pscene = Scene::create();
 	GameOver *layer = GameOver::create(snapshoot);
+	if (!pscene || !layer)
+		return;
 	layer->setWin(isWin);
 	pscene->addChild(layer);
 	Director::sharedDirector()->pushScene(pscene);
@@ -833,12 +980,18 @@ void GameLayer::onLeft()
 	CCNotificationCenter::sharedNotificationCenter()->purgeNotificationCenter();
 
 	CCArray *childArray = getChildren();
-	Ref *pObject;
-	CCARRAY_FOREACH(childArray, pObject)
+	if (childArray)
 	{
-		auto ac = (Node *)pObject;
-		ac->unscheduleUpdate();
-		ac->unscheduleAllSelectors();
+		Ref *pObject;
+		CCARRAY_FOREACH(childArray, pObject)
+		{
+			auto ac = dynamic_cast<Node *>(pObject);
+			if (ac)
+			{
+				ac->unscheduleUpdate();
+				ac->unscheduleAllSelectors();
+			}
+		}
 	}
 
 	LoadLayer::unloadAllCharsIMG(_CharacterArray);
@@ -903,27 +1056,49 @@ void GameLayer::checkBackgroundMusic(float dt)
 
 void GameLayer::setOugis(CharacterBase *sender)
 {
-	if (!_hudLayer->ougisLayer)
+	if (!sender || !_hudLayer || _hudLayer->ougisLayer)
+		return;
+
 	{
 		ougisChar = sender;
 
 		CCArray *childArray = getChildren();
-		Ref *pObject;
-		CCARRAY_FOREACH(childArray, pObject)
+		if (childArray)
 		{
-			auto object = (Node *)pObject;
-			object->pauseSchedulerAndActions();
+			Ref *pObject;
+			CCARRAY_FOREACH(childArray, pObject)
+			{
+				auto object = dynamic_cast<Node *>(pObject);
+				if (object)
+					object->pauseSchedulerAndActions();
+			}
 		}
 		pauseSchedulerAndActions();
 
 		updateViewPoint(0.01f);
 
 		blend = LayerColor::create(ccc4(0, 0, 0, 200), winSize.width, winSize.height);
+		if (!blend)
+		{
+			if (childArray)
+			{
+				Ref *pObject = nullptr;
+				CCARRAY_FOREACH(childArray, pObject)
+				{
+					auto object = dynamic_cast<Node *>(pObject);
+					if (object)
+						object->resumeSchedulerAndActions();
+				}
+			}
+			resumeSchedulerAndActions();
+			return;
+		}
 		blend->setPosition(Vec2(-getPositionX(), 0));
 		addChild(blend, 1000);
 		sender->setZOrder(2000);
 
-		if (UserDefault::sharedUserDefault()->getBoolForKey("isVoice"))
+		auto ud = UserDefault::sharedUserDefault();
+		if (ud && ud->getBoolForKey("isVoice"))
 		{
 			SimpleAudioEngine::sharedEngine()->playEffect(format("Audio/Ougis/{}_ougis.ogg", ougisChar->getName()).c_str());
 		}
@@ -934,17 +1109,26 @@ void GameLayer::setOugis(CharacterBase *sender)
 
 void GameLayer::removeOugis()
 {
-	ougisChar->setZOrder(-ougisChar->getPositionY());
+	if (ougisChar)
+		ougisChar->setZOrder(-ougisChar->getPositionY());
 	CCArray *childArray = getChildren();
-	Ref *pObject;
-	CCARRAY_FOREACH(childArray, pObject)
+	if (childArray)
 	{
-		auto object = (Node *)pObject;
-		object->resumeSchedulerAndActions();
+		Ref *pObject;
+		CCARRAY_FOREACH(childArray, pObject)
+		{
+			auto object = dynamic_cast<Node *>(pObject);
+			if (object)
+				object->resumeSchedulerAndActions();
+		}
 	}
 	resumeSchedulerAndActions();
 
-	blend->removeFromParent();
+	if (blend)
+	{
+		blend->removeFromParent();
+		blend = nullptr;
+	}
 	ougisChar = nullptr;
 }
 
