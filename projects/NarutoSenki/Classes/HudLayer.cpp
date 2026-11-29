@@ -540,8 +540,10 @@ void HudLayer::initHeroInterface()
 	}
 
 	// Every UI node is registered through this helper so a failed create()
-	// can never be dereferenced later in this function.
-	auto initButton = [this](ActionButton *&button, const string &frame, ABType type)
+	// can never be dereferenced later in this function. The generic reference
+	// also supports RefPtr-backed fields (item2/3/4) without dropping their
+	// retain/release semantics.
+	auto initButton = [this](auto &button, const string &frame, ABType type)
 	{
 		button = ActionButton::create(frame);
 		if (!button)
