@@ -563,6 +563,9 @@ public:
 	{
 		// Not check nullable reference
 		aiHandler();
+		// If perform() left the hero idle while the target is still out of
+		// range, keep closing the distance instead of standing still.
+		advanceTowardsTargetOrTower();
 		// proxy->perform(this);
 	}
 

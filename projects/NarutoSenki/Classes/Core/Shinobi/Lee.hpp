@@ -196,7 +196,7 @@ class Lee : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryUseGear6();
 		tryBuyGear(GearType::Gear06, GearType::Gear07, GearType::Gear02);
@@ -317,7 +317,7 @@ class Lee : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryUseGear6();
 		tryBuyGear(GearType::Gear06, GearType::Gear07, GearType::Gear02);

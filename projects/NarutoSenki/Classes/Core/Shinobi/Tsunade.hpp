@@ -9,7 +9,7 @@ class Tsunade : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryBuyGear(GearType::Gear03, GearType::Gear02, GearType::Gear04);
 

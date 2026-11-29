@@ -17,7 +17,7 @@ class Pain : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryUseGear6();
 		tryBuyGear(GearType::Gear06, GearType::Gear05, GearType::Gear01);
@@ -195,7 +195,7 @@ class Pain : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryUseGear6();
 		tryBuyGear(GearType::Gear06, GearType::Gear05, GearType::Gear07);

@@ -8,7 +8,7 @@ class Neji : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryBuyGear(GearType::Gear00, GearType::Gear01, GearType::Gear07);
 

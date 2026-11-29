@@ -58,6 +58,8 @@ public:
 	PROP_PTR(ActionButton, item4Button, Item4Button);
 
 	MenuItemSprite *gearMenuSprite;
+	MenuItemSprite *dashButton;
+	Menu *dashMenu;
 	ActionButton *gear1Button;
 	ActionButton *gear2Button;
 	ActionButton *gear3Button;
@@ -92,6 +94,7 @@ public:
 
 	void initHeroInterface();
 	void attackButtonClick(ABType type);
+	void dashButtonClick(Ref *sender);
 	void gearButtonClick(GearType type);
 	void attackButtonRelease();
 	void pauseButtonClick(Ref *sender);
@@ -102,6 +105,7 @@ public:
 	void clearSPCReport();
 	void clearBuffDisplay(Sprite *bs);
 
+	void update(float dt);
 	void updateBuffDisplay(float dt);
 	void updateBuffDisplay2(float dt);
 	void stopSPCReport();

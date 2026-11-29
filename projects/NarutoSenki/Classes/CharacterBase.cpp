@@ -9,6 +9,15 @@
 #include "Systems/CommandSystem.hpp"
 #include "Utils/Debug/UnitDebug.hpp"
 
+namespace
+{
+constexpr float kDashDuration = 0.18f;
+constexpr float kDashCooldown = 2.5f;
+constexpr float kDashInvulnerableDuration = 0.15f;
+// ~94 design pixels of displacement over the whole dash (0.18 s).
+constexpr float kDashSpeed = 520.0f;
+}
+
 CharacterBase::CharacterBase()
 {
 	_state = State::WALK;
@@ -138,6 +147,11 @@ CharacterBase::CharacterBase()
 
 	_markPoint = Vec2(0, 0);
 	_startPoint = Vec2(0, 0);
+
+	_isDashing = false;
+	_dashCooldown = 0.0f;
+	_dashTimer = 0.0f;
+	_dashVelocity = cocos2d::CCPoint(0, 0);
 
 	rebornLabelTime = 0;
 
@@ -289,6 +303,39 @@ void CharacterBase::update(float dt)
 		_shadow->setPosition(Vec2(getPositionX(), _originY ? _originY : getPositionY()));
 	}
 
+	if (_dashCooldown > 0.0f)
+	{
+		_dashCooldown = std::max(0.0f, _dashCooldown - dt);
+	}
+
+	if (_isDashing)
+	{
+		_dashTimer += dt;
+		if (_dashTimer >= kDashDuration)
+		{
+			_isDashing = false;
+			_dashTimer = 0.0f;
+			_dashVelocity = cocos2d::CCPoint(0, 0);
+			idle();
+		}
+		else
+		{
+			// Same dt-based integration as WALK, so 60 FPS does not change
+			// the total dash distance.
+			Vec2 dashPosition = getPosition() + (_dashVelocity * dt);
+			float dashX = MIN(getGameLayer()->currentMap->getMapSize().width * getGameLayer()->currentMap->getTileSize().width,
+							  MAX(0, dashPosition.x));
+			float dashY = MIN(getGameLayer()->currentMap->getTileSize().height * 5.5f, MAX(0, dashPosition.y));
+
+			setPosition(Vec2(dashX, dashY));
+			getGameLayer()->reorderChild(this, -getPositionY());
+			if (isPlayerOrCom())
+			{
+				CCNotificationCenter::sharedNotificationCenter()->postNotification("updateMap", this);
+			}
+		}
+	}
+
 	if (!_isControlled && _state != State::DEAD)
 	{
 		if (isPlayerOrCom())
@@ -406,7 +453,7 @@ void CharacterBase::acceptAttack(Ref *object)
 
 	if (getGroup() != attacker->getGroup() &&
 		_isVisable &&
-		(!_isInvincible || isCannotMiss) &&
+		((!_isInvincible && !isDashInvulnerable()) || isCannotMiss) &&
 		_state != State::DEAD)
 	{
 		// Tower
@@ -4048,6 +4095,41 @@ void CharacterBase::walk(Vec2 direction)
 	}
 }
 
+void CharacterBase::dash()
+{
+	if (_isDashing || _dashCooldown > 0.0f || _isControlled || !isFreeState())
+		return;
+
+	// Prefer an active horizontal joystick/keyboard movement input. _velocity
+	// is refreshed by walk() on every joystick update, so a non-zero X while
+	// WALK means the player is actively pushing left/right. Fall back to the
+	// facing direction only when the stick is neutral.
+	const bool hasHorizontalInput = _state == State::WALK && std::fabs(_velocity.x) > 1.0f;
+	const float dashDirection = hasHorizontalInput
+		? (_velocity.x > 0.0f ? 1.0f : -1.0f)
+		: (_isFlipped ? -1.0f : 1.0f);
+
+	stopAllActions();
+	if (_walkAction)
+		runAction(_walkAction);
+
+	_state = State::DASH;
+	_isDashing = true;
+	_dashTimer = 0.0f;
+	_dashCooldown = kDashCooldown;
+	// Never touches Minato's _markPoint / _startPoint.
+	_isFlipped = dashDirection < 0.0f;
+	_dashVelocity = cocos2d::CCPoint(dashDirection * kDashSpeed, 0.0f);
+	setFlipX(_isFlipped);
+}
+
+bool CharacterBase::isDashInvulnerable() const
+{
+	// The first part of the dash ignores damage without writing _isInvincible,
+	// so Buff/Scroll invincibility stays owned by its own timers.
+	return _isDashing && _dashTimer <= kDashInvulnerableDuration;
+}
+
 bool CharacterBase::hurt()
 {
 	if (_state != State::SATTACK &&
@@ -4405,6 +4487,12 @@ void CharacterBase::dead()
 	_startPoint = Vec2(0, 0);
 	_markPoint = Vec2(0, 0);
 
+	// A death always cancels an in-flight dash and clears its cooldown.
+	_isDashing = false;
+	_dashTimer = 0.0f;
+	_dashCooldown = 0.0f;
+	_dashVelocity = cocos2d::CCPoint(0, 0);
+
 	_sticker = nullptr;
 
 	setWalkSpeed(224);
@@ -4609,12 +4697,15 @@ void CharacterBase::reborn(float dt)
 
 void CharacterBase::setAI(float dt)
 {
+	// Base fallback for units that do not override setAI(): never stay idle
+	// while a reachable target is out of range.
+	advanceTowardsTargetOrTower();
 }
 
 void CharacterBase::doAI()
 {
 	_isAI = true;
-	schedule(schedule_selector(CharacterBase::setAI), 0.05f);
+	schedule(schedule_selector(CharacterBase::setAI), 0.35f);
 
 	if (!isPlayer())
 	{
@@ -5029,9 +5120,74 @@ bool CharacterBase::hasEnemyInBase() const
 	return false;
 }
 
+bool CharacterBase::isTargetWithinAttackRange(CharacterBase *target) const
+{
+	if (!target)
+		return false;
+
+	Vec2 sp = target->getPosition() - getPosition();
+	if (target->_originY)
+		sp = Vec2(target->getPositionX(), target->_originY) - getPosition();
+
+	// Normal attack plus every skill slot: a target outside all of these
+	// rectangles must be approached before another attack can land.
+	int rangeX = std::max({_attackRangeX, _nAttackRangeX,
+						   _sAttackRangeX1, _sAttackRangeX2, _sAttackRangeX3,
+						   _sAttackRangeX4, _sAttackRangeX5});
+	int rangeY = std::max({_attackRangeY, _nAttackRangeY,
+						   _sAttackRangeY1, _sAttackRangeY2, _sAttackRangeY3,
+						   _sAttackRangeY4, _sAttackRangeY5});
+
+	float reachX = rangeX + getContentSize().width / 2 + target->getContentSize().width / 2;
+	float reachY = rangeY + 16.0f;
+
+	return abs(sp.x) <= reachX && abs(sp.y) <= reachY;
+}
+
+void CharacterBase::advanceTowardsTargetOrTower()
+{
+	if (!_isAI || _isControlled || _isHealing || _isDashing ||
+		_state == State::DEAD || !isFreeState() ||
+		getHpPercent() < 0.30f || isDefendingOwnBase())
+		return;
+
+	// No usable target: keep pushing towards the enemy tower.
+	if (!_mainTarget ||
+		_mainTarget->_state == State::DEAD ||
+		!_mainTarget->_isVisable ||
+		_mainTarget->_isInvincible)
+	{
+		stepOn();
+		return;
+	}
+
+	if (!isTargetWithinAttackRange(_mainTarget))
+	{
+		Vec2 sp = getDistanceToTarget();
+		if (sp.getLengthSq() > 1.0f)
+			walk(sp.getNormalized());
+	}
+}
+
 // [For AI] 血量充足后，使AI前进
 void CharacterBase::stepOn()
 {
+	// When a target exists but is still too far away, close in on it rather
+	// than blindly marching towards the tower.
+	if (_mainTarget &&
+		_mainTarget->_state != State::DEAD &&
+		_mainTarget->_isVisable &&
+		!_mainTarget->_isInvincible &&
+		!isTargetWithinAttackRange(_mainTarget))
+	{
+		Vec2 sp = getDistanceToTarget();
+		if (sp.getLengthSq() > 1.0f)
+		{
+			walk(sp.getNormalized());
+			return;
+		}
+	}
+
 	Vec2 moveDirection;
 
 	if (isKonohaGroup())

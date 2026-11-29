@@ -6,22 +6,6 @@
 #include "HudLayer.h"
 #include "MyUtils/KTools.h"
 
-enum class State : uint16_t
-{
-	DEAD,
-	IDLE,
-	WALK,
-	NATTACK,
-	SATTACK,	// Skills
-	OATTACK,	// Ougi 1
-	O2ATTACK,	// Ougi 2
-	HURT,
-	KNOCKDOWN,
-	FLOAT,
-	JUMP,
-	AIRHURT
-};
-
 class HPBar;
 class Hero;
 
@@ -97,6 +81,13 @@ public:
 
 	Vec2				_markPoint;
 	Vec2				_startPoint; // NOTE: Only for Minano
+
+	// Universal dash state - deliberately independent from Minato's
+	// _markPoint / _startPoint teleport bookkeeping.
+	bool				_isDashing;
+	float				_dashCooldown;
+	float				_dashTimer;
+	cocos2d::CCPoint	_dashVelocity;
 
 	bool				_isAI;
 	bool				_isControlled;
@@ -275,6 +266,9 @@ public:
 
 	void				idle();
 	void				walk(Vec2 direction);
+	void				dash();
+	bool				isDashInvulnerable() const;
+	float				getDashCooldown() const { return _dashCooldown; }
 	void				attack(ABType type);
 	void				sAttack(ABType type);
 	void				nAttack();
@@ -692,6 +686,8 @@ protected:
 	CharacterBase *getTeammateFocusTarget(float maxDistance = 800.0f) const;
 	CharacterBase *getLowestHpEnemyHero(float maxDistance = 800.0f) const;
 	bool selectFocusFireTarget(float maxDistance = 800.0f);
+	bool isTargetWithinAttackRange(CharacterBase *target) const;
+	void advanceTowardsTargetOrTower();
 	bool isTeammateCastingOugiNearTarget(CharacterBase *target, float radius = 180.0f) const;
 	bool canCastOugiSafely(CharacterBase *target) const;
 	Vec2 getDirByMoveTo(CharacterBase *target) {

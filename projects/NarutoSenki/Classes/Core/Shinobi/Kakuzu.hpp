@@ -123,7 +123,7 @@ class Kakuzu : public Hero
 
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		tryBuyGear(GearType::Gear03, GearType::Gear08, GearType::Gear04);
 

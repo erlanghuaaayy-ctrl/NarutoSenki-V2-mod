@@ -86,6 +86,8 @@ HudLayer::HudLayer()
 	status_hpMark = nullptr;
 	status_expbar = nullptr;
 	nAttackButton = nullptr;
+	dashButton = nullptr;
+	dashMenu = nullptr;
 	skill1Button = nullptr;
 	skill2Button = nullptr;
 	skill3Button = nullptr;
@@ -156,7 +158,22 @@ bool HudLayer::init()
 	uiBatch = SpriteBatchNode::createWithTexture(texUI);
 	addChild(uiBatch);
 
+	scheduleUpdate();
+
 	return true;
+}
+
+void HudLayer::update(float dt)
+{
+	if (!dashButton)
+		return;
+
+	auto layer = getGameLayer();
+	auto player = layer ? layer->currentPlayer : nullptr;
+	const GLubyte targetOpacity = (player && player->getDashCooldown() > 0.0f) ? 110 : 255;
+
+	if (dashButton->getOpacity() != targetOpacity)
+		dashButton->setOpacity(targetOpacity);
 }
 
 void HudLayer::JoyStickRelease()
@@ -341,6 +358,25 @@ void HudLayer::initHeroInterface()
 	nAttackButton->setABType(NAttack);
 	uiBatch->addChild(nAttackButton);
 
+	// Universal Dash button: bottom-right cluster, beside the attack button.
+	// Reuses an existing UI frame so no new asset/packer entry is needed.
+	auto dashSprite = Sprite::createWithSpriteFrameName("item2.png");
+	// Let MenuItemSprite opacity dim the DASH label together with the frame.
+	dashSprite->setCascadeOpacityEnabled(true);
+	auto dashLabel = CCLabelBMFont::create("DASH", Fonts::Default);
+	dashLabel->setScale(0.35f);
+	dashLabel->setAnchorPoint(Vec2(0.5f, 0.5f));
+	dashLabel->setPosition(Vec2(dashSprite->getContentSize().width / 2,
+								dashSprite->getContentSize().height / 2));
+	dashSprite->addChild(dashLabel, 1);
+	dashButton = MenuItemSprite::create(dashSprite, dashSprite, this, menu_selector(HudLayer::dashButtonClick));
+	dashButton->setAnchorPoint(Vec2(0, 0));
+	dashMenu = Menu::create(dashButton, nullptr);
+	dashMenu->setPosition(Vec2(0, 0));
+	// Handle touches before the ActionButton delegates (-50).
+	dashMenu->setTouchPriority(-60);
+	addChild(dashMenu, 1000);
+
 	// init SKIll Button
 
 	skill1Button = ActionButton::create(currCharName + "_skill1.png");
@@ -414,6 +450,10 @@ void HudLayer::initHeroInterface()
 
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID) || (CC_TARGET_PLATFORM == CC_PLATFORM_IOS)
 	nAttackButton->setPosition(Vec2(winWidth - 60, 8));
+	// Keep clear of the attack/skill cluster in the bottom-right corner.
+	dashButton->setPosition(Vec2(winWidth - 65, 145));
+	dashButton->setScale(0.75f);
+	dashButton->setOpacity(255);
 	skill1Button->setPosition(Vec2(winWidth - skill1Button->getContentSize().width - 64, 2));
 	skill2Button->setPosition(Vec2(winWidth - 95, 50));
 	skill3Button->setPosition(Vec2(winWidth - 44, 8 + nAttackButton->getContentSize().height + 8));
@@ -433,6 +473,8 @@ void HudLayer::initHeroInterface()
 	float width = skill1Button->getContentSize().width;
 
 	nAttackButton->setPosition(Vec2(winWidth + 100, -100));
+	// Keyboard/mouse builds do not need the touch-only dash button.
+	dashButton->setPosition(Vec2(winWidth + 100, -100));
 
 	skill1Button->setPosition(Vec2(winWidth / 2 - (width + 8) * 2, 2));
 	skill1Button->setScale(DESKTOP_UI_SCALE);
@@ -1115,6 +1157,16 @@ Sprite *HudLayer::createReport(const string &slayer, const string &dead, float &
 void HudLayer::attackButtonClick(ABType type)
 {
 	getGameLayer()->attackButtonClick(type);
+}
+
+void HudLayer::dashButtonClick(Ref *sender)
+{
+	if (_isAllButtonLocked)
+		return;
+
+	auto player = getGameLayer()->currentPlayer;
+	if (player)
+		player->dash();
 }
 
 void HudLayer::gearButtonClick(GearType type)

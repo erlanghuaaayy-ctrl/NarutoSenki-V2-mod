@@ -28,7 +28,7 @@ class Ino : public Hero
 		_mainTarget = nullptr;
 		findHeroHalf();
 
-		selectFocusFireTarget(800.0f);
+		selectFocusFireTarget(380.0f);
 
 		if (_skillChangeBuffValue)
 		{
