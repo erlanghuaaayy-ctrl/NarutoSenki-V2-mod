@@ -778,7 +778,7 @@ bool HudLayer::editMenuHitTest(Touch *touch)
 	CCARRAY_FOREACH(items, obj)
 	{
 		auto item = static_cast<MenuItem *>(obj);
-		if (item && item->isVisible() && item->isEnabled() && item->getBoundingBox().containsPoint(p))
+		if (item && item->isVisible() && item->isEnabled() && item->boundingBox().containsPoint(p))
 			return true;
 	}
 	return false;
@@ -803,7 +803,7 @@ bool HudLayer::onEditTouchBegan(Touch *touch)
 		if (!node || !node->isVisible())
 			continue;
 
-		CCRect rect = node->getBoundingBox();
+		CCRect rect = node->boundingBox();
 		rect.origin.x -= kHudDragPadding;
 		rect.origin.y -= kHudDragPadding;
 		rect.size.width += kHudDragPadding * 2;
