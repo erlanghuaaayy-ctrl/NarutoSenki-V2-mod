@@ -38,9 +38,9 @@ bool JoyStick::ccTouchBegan(Touch *touch, Event *event)
 	// The old lower-left-half gate broke once the HUD became movable.
 	const Vec2 curPoint = touch->getLocation();
 	const float pad = 32.0f;
-	const Size size = getContentSize();
+	const CCSize size = getContentSize();
 	const Vec2 origin = convertToWorldSpace(Vec2(0, 0));
-	const Rect zone(origin.x - pad, origin.y - pad,
+	const CCRect zone(origin.x - pad, origin.y - pad,
 					size.width * getScaleX() + pad * 2,
 					size.height * getScaleY() + pad * 2);
 

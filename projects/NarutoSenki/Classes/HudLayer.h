@@ -158,10 +158,12 @@ public:
 
 	// ---- HUD layout editor -------------------------------------------------
 	bool _isEditingHUD = false;
-	Menu *hudEditMenu = nullptr;
-	MenuItemLabel *hudEditToggle = nullptr;
-	MenuItemLabel *hudEditSave = nullptr;
-	MenuItemLabel *hudEditReset = nullptr;
+	CCMenu *hudEditMenu = nullptr;
+	// Cocos2d-x 2.x class name: there is no v3-style MenuItemLabel alias in
+	// Utils/CCDeprecated.h, so use the real CC-prefixed type here.
+	CCMenuItemLabel *hudEditToggle = nullptr;
+	CCMenuItemLabel *hudEditSave = nullptr;
+	CCMenuItemLabel *hudEditReset = nullptr;
 	HudLayoutTouchHandler *_hudEditHandler = nullptr;
 
 	void toggleHUDEdit(Ref *sender);

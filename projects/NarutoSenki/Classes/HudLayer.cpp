@@ -625,7 +625,7 @@ namespace
 		if (!node)
 			return pos;
 
-		const Size size = node->getContentSize();
+		const CCSize size = node->getContentSize();
 		const float w = size.width * node->getScaleX();
 		const float h = size.height * node->getScaleY();
 		const Vec2 anchor = node->getAnchorPoint();
@@ -742,25 +742,25 @@ void HudLayer::initHUDEditMenu()
 
 	auto toggleLabel = CCLabelBMFont::create("EDIT HUD", Fonts::Default);
 	toggleLabel->setScale(0.35f);
-	hudEditToggle = MenuItemLabel::create(toggleLabel, this, menu_selector(HudLayer::toggleHUDEdit));
+	hudEditToggle = CCMenuItemLabel::create(toggleLabel, this, menu_selector(HudLayer::toggleHUDEdit));
 	hudEditToggle->setAnchorPoint(Vec2(0.5f, 0.5f));
 	hudEditToggle->setPosition(Vec2(winSize.width / 2, winSize.height - 16));
 
 	auto saveLabel = CCLabelBMFont::create("SAVE", Fonts::Default);
 	saveLabel->setScale(0.32f);
-	hudEditSave = MenuItemLabel::create(saveLabel, this, menu_selector(HudLayer::saveHUDEdit));
+	hudEditSave = CCMenuItemLabel::create(saveLabel, this, menu_selector(HudLayer::saveHUDEdit));
 	hudEditSave->setAnchorPoint(Vec2(0.5f, 0.5f));
 	hudEditSave->setPosition(Vec2(winSize.width / 2 - 38, winSize.height - 40));
 	hudEditSave->setVisible(false);
 
 	auto resetLabel = CCLabelBMFont::create("RESET", Fonts::Default);
 	resetLabel->setScale(0.32f);
-	hudEditReset = MenuItemLabel::create(resetLabel, this, menu_selector(HudLayer::resetHUDEdit));
+	hudEditReset = CCMenuItemLabel::create(resetLabel, this, menu_selector(HudLayer::resetHUDEdit));
 	hudEditReset->setAnchorPoint(Vec2(0.5f, 0.5f));
 	hudEditReset->setPosition(Vec2(winSize.width / 2 + 38, winSize.height - 40));
 	hudEditReset->setVisible(false);
 
-	hudEditMenu = Menu::create(hudEditToggle, hudEditSave, hudEditReset, nullptr);
+	hudEditMenu = CCMenu::create(hudEditToggle, hudEditSave, hudEditReset, nullptr);
 	hudEditMenu->setPosition(Vec2(0, 0));
 	// Above the drag delegate (-1000) so menu taps win over drag claims.
 	hudEditMenu->setTouchPriority(-1001);
@@ -803,7 +803,7 @@ bool HudLayer::onEditTouchBegan(Touch *touch)
 		if (!node || !node->isVisible())
 			continue;
 
-		Rect rect = node->getBoundingBox();
+		CCRect rect = node->getBoundingBox();
 		rect.origin.x -= kHudDragPadding;
 		rect.origin.y -= kHudDragPadding;
 		rect.size.width += kHudDragPadding * 2;
