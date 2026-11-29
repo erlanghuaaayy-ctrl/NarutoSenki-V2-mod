@@ -5,6 +5,30 @@
 #define DESKTOP_UI_SCALE 0.8f
 #define DESKTOP_UI_MASK_SCALE 0.8f + 0.04f
 
+class HudLayer;
+
+// One draggable HUD control. defaultPos is captured right after the layout is
+// created so "Reset" can always restore a sane, non-overlapping arrangement.
+struct HudControlEntry
+{
+	string key;
+	Node *node = nullptr;
+	Vec2 defaultPos;
+};
+
+// Targeted delegate with a higher priority than every existing HUD control so
+// touches can be claimed for drag & drop before buttons/joystick consume them.
+class HudLayoutTouchHandler : public CCTouchDelegate
+{
+public:
+	HudLayer *_delegate = nullptr;
+
+	bool ccTouchBegan(Touch *touch, Event *event);
+	void ccTouchMoved(Touch *touch, Event *event);
+	void ccTouchEnded(Touch *touch, Event *event);
+	void ccTouchCancelled(Touch *touch, Event *event);
+};
+
 class MiniIcon : public Sprite
 {
 public:
@@ -132,6 +156,24 @@ public:
 
 	bool _isAllButtonLocked;
 
+	// ---- HUD layout editor -------------------------------------------------
+	bool _isEditingHUD = false;
+	Menu *hudEditMenu = nullptr;
+	MenuItemLabel *hudEditToggle = nullptr;
+	MenuItemLabel *hudEditSave = nullptr;
+	MenuItemLabel *hudEditReset = nullptr;
+	HudLayoutTouchHandler *_hudEditHandler = nullptr;
+
+	void toggleHUDEdit(Ref *sender);
+	void saveHUDEdit(Ref *sender);
+	void resetHUDEdit(Ref *sender);
+	void enterHUDEdit();
+	void exitHUDEdit();
+
+	bool onEditTouchBegan(Touch *touch);
+	void onEditTouchMoved(Touch *touch);
+	void onEditTouchEnded(Touch *touch);
+
 	void addMapIcon();
 
 	void costCKR(uint32_t value, bool isCKR2);
@@ -158,4 +200,16 @@ private:
 	bool _isInitPlayerHud = false;
 	vector<ReportData> _reportListArray;
 	vector<MiniIcon *> _towerIconArray;
+
+	vector<HudControlEntry> _hudControlEntries;
+	Node *_draggingHudControl = nullptr;
+	Vec2 _dragOffset;
+	bool _gamePausedByEdit = false;
+	bool _pauseFlagBeforeEdit = false;
+
+	void initHUDEditMenu();
+	void registerHudControls();
+	void applySavedHudLayout();
+	void storeHudLayout(bool useDefaults);
+	bool editMenuHitTest(Touch *touch);
 };

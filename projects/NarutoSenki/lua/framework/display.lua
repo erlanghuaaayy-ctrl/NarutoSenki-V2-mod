@@ -114,7 +114,11 @@ if CONFIG_SCREEN_AUTOSCALE then
         printError(string.format("display - invalid CONFIG_SCREEN_AUTOSCALE \"%s\"", CONFIG_SCREEN_AUTOSCALE))
     end
 
-    glview:setDesignResolutionSize(CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, kResolutionNoBorder)
+    -- Full-bleed on wide devices: CONFIG_SCREEN_WIDTH was already recalculated
+    -- from the real frame aspect ratio by FIXED_HEIGHT above, so ExactFit
+    -- fills 100% of the display without letterbox bars and keeps GLView's
+    -- scaleX/scaleY in sync for touch -> design coordinate conversion.
+    glview:setDesignResolutionSize(CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, kResolutionExactFit)
 end
 
 local winSize = sharedDirector:getWinSize()

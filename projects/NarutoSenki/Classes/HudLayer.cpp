@@ -137,10 +137,30 @@ void HudLayer::onEnter()
 		return;
 	}
 	Layer::onEnter();
+
+	// Highest-priority targeted delegate: claims touches only while editing.
+	if (!_hudEditHandler)
+	{
+		_hudEditHandler = new HudLayoutTouchHandler();
+		if (_hudEditHandler)
+		{
+			_hudEditHandler->_delegate = this;
+			Director::sharedDirector()->getTouchDispatcher()->addTargetedDelegate(_hudEditHandler, -1000, true);
+		}
+	}
 }
 
 void HudLayer::onExit()
 {
+	if (_hudEditHandler)
+	{
+		Director::sharedDirector()->getTouchDispatcher()->removeDelegate(_hudEditHandler);
+		_hudEditHandler->_delegate = nullptr;
+		delete _hudEditHandler;
+		_hudEditHandler = nullptr;
+	}
+	_draggingHudControl = nullptr;
+
 	Layer::onExit();
 	if (getGameLayer()->_isExiting)
 	{
@@ -236,8 +256,9 @@ void HudLayer::initHeroInterface()
 	mScaleY = winHeight / 320;
 	// init the joyStick
 	_joyStick = JoyStick::create();
-	// set relative position in large screen and small screen
-	_joyStick->setPosition(Vec2(mScaleX * 28, mScaleY * 16));
+	// Slightly inset from the lower-left corner so the base is not clipped on
+	// wide screens (the saved layout, when present, overrides this below).
+	_joyStick->setPosition(Vec2(mScaleX * 40, mScaleY * 28));
 	_joyStick->setDelegate(this);
 	uiBatch->addChild(_joyStick);
 #endif
@@ -449,25 +470,30 @@ void HudLayer::initHeroInterface()
 	item4Button->setVisible(false);
 
 #if (CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID) || (CC_TARGET_PLATFORM == CC_PLATFORM_IOS)
-	nAttackButton->setPosition(Vec2(winWidth - 60, 8));
+	// Extra inner margin keeps every control comfortably reachable instead of
+	// hugging the physical screen edges on wide devices.
+	const float edgeInset = 14.0f;
+	const float bottomInset = 14.0f;
+
+	nAttackButton->setPosition(Vec2(winWidth - 60 - edgeInset, 8 + bottomInset));
 	// Keep clear of the attack/skill cluster in the bottom-right corner.
-	dashButton->setPosition(Vec2(winWidth - 65, 145));
+	dashButton->setPosition(Vec2(winWidth - 65 - edgeInset, 145 + bottomInset));
 	dashButton->setScale(0.75f);
 	dashButton->setOpacity(255);
-	skill1Button->setPosition(Vec2(winWidth - skill1Button->getContentSize().width - 64, 2));
-	skill2Button->setPosition(Vec2(winWidth - 95, 50));
-	skill3Button->setPosition(Vec2(winWidth - 44, 8 + nAttackButton->getContentSize().height + 8));
-	skill4Button->setPosition(Vec2(skill1Button->getPositionX() - skill4Button->getContentSize().width - 8, 2));
-	skill5Button->setPosition(Vec2(skill4Button->getPositionX() - skill5Button->getContentSize().width - 8, 2));
+	skill1Button->setPosition(Vec2(winWidth - skill1Button->getContentSize().width - 64 - edgeInset, 2 + bottomInset));
+	skill2Button->setPosition(Vec2(winWidth - 95 - edgeInset, 50 + bottomInset));
+	skill3Button->setPosition(Vec2(winWidth - 44 - edgeInset, 8 + bottomInset + nAttackButton->getContentSize().height + 8));
+	skill4Button->setPosition(Vec2(skill1Button->getPositionX() - skill4Button->getContentSize().width - 8, 2 + bottomInset));
+	skill5Button->setPosition(Vec2(skill4Button->getPositionX() - skill5Button->getContentSize().width - 8, 2 + bottomInset));
 
-	item1Button->setPosition(Vec2(8, skill3Button->getPositionY() + skill3Button->getContentSize().height));
-	item2Button->setPosition(Vec2(winWidth - 44, skill3Button->getPositionY() + skill3Button->getContentSize().height + 8));
+	item1Button->setPosition(Vec2(8 + edgeInset, skill3Button->getPositionY() + skill3Button->getContentSize().height + 8));
+	item2Button->setPosition(Vec2(winWidth - 44 - edgeInset, skill3Button->getPositionY() + skill3Button->getContentSize().height + 8));
 	if (skill5Button)
-		item3Button->setPosition(Vec2(skill5Button->getPositionX() - skill5Button->getContentSize().width - 8, 2));
+		item3Button->setPosition(Vec2(skill5Button->getPositionX() - skill5Button->getContentSize().width - 8, 2 + bottomInset));
 	else if (skill4Button)
-		item3Button->setPosition(Vec2(skill4Button->getPositionX() - skill4Button->getContentSize().width - 8, 2));
+		item3Button->setPosition(Vec2(skill4Button->getPositionX() - skill4Button->getContentSize().width - 8, 2 + bottomInset));
 	else
-		item3Button->setPosition(Vec2(skill1Button->getPositionX() - skill1Button->getContentSize().width - 8, 2));
+		item3Button->setPosition(Vec2(skill1Button->getPositionX() - skill1Button->getContentSize().width - 8, 2 + bottomInset));
 	item4Button->setPosition(Vec2(skill2Button->getPositionX() - skill2Button->getContentSize().width - 8, skill2Button->getPositionY()));
 #else
 	float width = skill1Button->getContentSize().width;
@@ -579,7 +605,327 @@ void HudLayer::initHeroInterface()
 	// thats can make ActionButton::setLock -> setMask work
 	updateSpecialSkillButtons();
 
+	// Capture the new (inset) layout before applying any saved overrides.
+	registerHudControls();
+	applySavedHudLayout();
+	initHUDEditMenu();
+
 	_isInitPlayerHud = true;
+}
+
+namespace
+{
+	const char *const kHudLayoutSavedKey = "hudLayoutSaved";
+	const char *const kHudLayoutKeyPrefix = "hudLayout_v1_";
+	const float kHudDragPadding = 10.0f;
+	const float kHudScreenMargin = 6.0f;
+
+	Vec2 clampHudPosition(Node *node, const Vec2 &pos)
+	{
+		if (!node)
+			return pos;
+
+		const Size size = node->getContentSize();
+		const float w = size.width * node->getScaleX();
+		const float h = size.height * node->getScaleY();
+		const Vec2 anchor = node->getAnchorPoint();
+
+		const float minX = kHudScreenMargin + anchor.x * w;
+		const float maxX = winSize.width - kHudScreenMargin - (1.0f - anchor.x) * w;
+		const float minY = kHudScreenMargin + anchor.y * h;
+		const float maxY = winSize.height - kHudScreenMargin - (1.0f - anchor.y) * h;
+
+		return Vec2(MIN(MAX(pos.x, minX), maxX), MIN(MAX(pos.y, minY), maxY));
+	}
+
+	string hudKeyFor(const string &key, const char *axis)
+	{
+		return string(kHudLayoutKeyPrefix) + key + "." + axis;
+	}
+}
+
+bool HudLayoutTouchHandler::ccTouchBegan(Touch *touch, Event *event)
+{
+	return _delegate && _delegate->onEditTouchBegan(touch);
+}
+
+void HudLayoutTouchHandler::ccTouchMoved(Touch *touch, Event *event)
+{
+	if (_delegate)
+		_delegate->onEditTouchMoved(touch);
+}
+
+void HudLayoutTouchHandler::ccTouchEnded(Touch *touch, Event *event)
+{
+	if (_delegate)
+		_delegate->onEditTouchEnded(touch);
+}
+
+void HudLayoutTouchHandler::ccTouchCancelled(Touch *touch, Event *event)
+{
+	if (_delegate)
+		_delegate->onEditTouchEnded(touch);
+}
+
+void HudLayer::registerHudControls()
+{
+	_hudControlEntries.clear();
+
+	auto add = [this](const char *key, Node *node)
+	{
+		if (!node)
+			return;
+
+		HudControlEntry entry;
+		entry.key = key;
+		entry.node = node;
+		entry.defaultPos = node->getPosition();
+		_hudControlEntries.push_back(entry);
+	};
+
+	add("joystick", _joyStick);
+	add("attack", nAttackButton);
+	add("dash", dashButton);
+	add("skill1", skill1Button);
+	add("skill2", skill2Button);
+	add("skill3", skill3Button);
+	add("skill4", skill4Button);
+	add("skill5", skill5Button);
+	add("item1", item1Button);
+	add("item2", item2Button);
+	add("item3", item3Button);
+	add("item4", item4Button);
+	add("gear1", gear1Button);
+	add("gear2", gear2Button);
+	add("gear3", gear3Button);
+}
+
+void HudLayer::applySavedHudLayout()
+{
+	auto ud = UserDefault::sharedUserDefault();
+	if (!ud->getBoolForKey(kHudLayoutSavedKey, false))
+		return;
+
+	for (const auto &entry : _hudControlEntries)
+	{
+		if (!entry.node)
+			continue;
+
+		const string xKey = hudKeyFor(entry.key, "x");
+		const string yKey = hudKeyFor(entry.key, "y");
+		const Vec2 saved(ud->getFloatForKey(xKey.c_str(), entry.defaultPos.x),
+						 ud->getFloatForKey(yKey.c_str(), entry.defaultPos.y));
+		entry.node->setPosition(clampHudPosition(entry.node, saved));
+	}
+}
+
+void HudLayer::storeHudLayout(bool useDefaults)
+{
+	auto ud = UserDefault::sharedUserDefault();
+	for (const auto &entry : _hudControlEntries)
+	{
+		if (!entry.node)
+			continue;
+
+		const Vec2 pos = useDefaults ? entry.defaultPos : entry.node->getPosition();
+		ud->setFloatForKey(hudKeyFor(entry.key, "x").c_str(), pos.x);
+		ud->setFloatForKey(hudKeyFor(entry.key, "y").c_str(), pos.y);
+	}
+	ud->setBoolForKey(kHudLayoutSavedKey, true);
+	ud->flush();
+}
+
+void HudLayer::initHUDEditMenu()
+{
+	if (hudEditMenu)
+		return;
+
+	auto toggleLabel = CCLabelBMFont::create("EDIT HUD", Fonts::Default);
+	toggleLabel->setScale(0.35f);
+	hudEditToggle = MenuItemLabel::create(toggleLabel, this, menu_selector(HudLayer::toggleHUDEdit));
+	hudEditToggle->setAnchorPoint(Vec2(0.5f, 0.5f));
+	hudEditToggle->setPosition(Vec2(winSize.width / 2, winSize.height - 16));
+
+	auto saveLabel = CCLabelBMFont::create("SAVE", Fonts::Default);
+	saveLabel->setScale(0.32f);
+	hudEditSave = MenuItemLabel::create(saveLabel, this, menu_selector(HudLayer::saveHUDEdit));
+	hudEditSave->setAnchorPoint(Vec2(0.5f, 0.5f));
+	hudEditSave->setPosition(Vec2(winSize.width / 2 - 38, winSize.height - 40));
+	hudEditSave->setVisible(false);
+
+	auto resetLabel = CCLabelBMFont::create("RESET", Fonts::Default);
+	resetLabel->setScale(0.32f);
+	hudEditReset = MenuItemLabel::create(resetLabel, this, menu_selector(HudLayer::resetHUDEdit));
+	hudEditReset->setAnchorPoint(Vec2(0.5f, 0.5f));
+	hudEditReset->setPosition(Vec2(winSize.width / 2 + 38, winSize.height - 40));
+	hudEditReset->setVisible(false);
+
+	hudEditMenu = Menu::create(hudEditToggle, hudEditSave, hudEditReset, nullptr);
+	hudEditMenu->setPosition(Vec2(0, 0));
+	// Above the drag delegate (-1000) so menu taps win over drag claims.
+	hudEditMenu->setTouchPriority(-1001);
+	addChild(hudEditMenu, 6000);
+}
+
+bool HudLayer::editMenuHitTest(Touch *touch)
+{
+	if (!hudEditMenu)
+		return false;
+
+	const Vec2 p = touch->getLocation();
+	Ref *obj = nullptr;
+	CCArray *items = hudEditMenu->getChildren();
+	CCARRAY_FOREACH(items, obj)
+	{
+		auto item = static_cast<MenuItem *>(obj);
+		if (item && item->isVisible() && item->isEnabled() && item->getBoundingBox().containsPoint(p))
+			return true;
+	}
+	return false;
+}
+
+bool HudLayer::onEditTouchBegan(Touch *touch)
+{
+	if (!_isEditingHUD)
+		return false;
+
+	// Let the higher-priority menu own its own taps.
+	if (editMenuHitTest(touch))
+		return false;
+
+	const Vec2 p = touch->getLocation();
+	_draggingHudControl = nullptr;
+
+	// Reverse order so the visually topmost registered control wins.
+	for (auto it = _hudControlEntries.rbegin(); it != _hudControlEntries.rend(); ++it)
+	{
+		Node *node = it->node;
+		if (!node || !node->isVisible())
+			continue;
+
+		Rect rect = node->getBoundingBox();
+		rect.origin.x -= kHudDragPadding;
+		rect.origin.y -= kHudDragPadding;
+		rect.size.width += kHudDragPadding * 2;
+		rect.size.height += kHudDragPadding * 2;
+
+		if (rect.containsPoint(p))
+		{
+			_draggingHudControl = node;
+			_dragOffset = node->getPosition() - p;
+			break;
+		}
+	}
+
+	// Swallow every touch while editing so paused gameplay buttons never fire.
+	return true;
+}
+
+void HudLayer::onEditTouchMoved(Touch *touch)
+{
+	if (!_isEditingHUD || !_draggingHudControl)
+		return;
+
+	_draggingHudControl->setPosition(clampHudPosition(_draggingHudControl, touch->getLocation() + _dragOffset));
+}
+
+void HudLayer::onEditTouchEnded(Touch *touch)
+{
+	if (!_isEditingHUD)
+		return;
+
+	_draggingHudControl = nullptr;
+	// Persist immediately so a drag survives leaving the match or the app.
+	storeHudLayout(false);
+}
+
+void HudLayer::enterHUDEdit()
+{
+	if (_isEditingHUD)
+		return;
+
+	_isEditingHUD = true;
+
+	GameLayer *game = getGameLayer();
+	_pauseFlagBeforeEdit = game ? game->_isPause : false;
+	if (game && !_pauseFlagBeforeEdit)
+	{
+		CCArray *children = game->getChildren();
+		Ref *obj = nullptr;
+		CCARRAY_FOREACH(children, obj)
+		{
+			auto node = static_cast<Node *>(obj);
+			if (node)
+				node->pauseSchedulerAndActions();
+		}
+		game->pauseSchedulerAndActions();
+		game->_isPause = true;
+		_gamePausedByEdit = true;
+	}
+
+	if (hudEditToggle)
+		hudEditToggle->setString("DONE");
+	if (hudEditSave)
+		hudEditSave->setVisible(true);
+	if (hudEditReset)
+		hudEditReset->setVisible(true);
+}
+
+void HudLayer::exitHUDEdit()
+{
+	if (!_isEditingHUD)
+		return;
+
+	_draggingHudControl = nullptr;
+	storeHudLayout(false);
+
+	if (_gamePausedByEdit)
+	{
+		GameLayer *game = getGameLayer();
+		if (game)
+		{
+			CCArray *children = game->getChildren();
+			Ref *obj = nullptr;
+			CCARRAY_FOREACH(children, obj)
+			{
+				auto node = static_cast<Node *>(obj);
+				if (node)
+					node->resumeSchedulerAndActions();
+			}
+			game->resumeSchedulerAndActions();
+			game->_isPause = _pauseFlagBeforeEdit;
+		}
+		_gamePausedByEdit = false;
+	}
+
+	_isEditingHUD = false;
+	if (hudEditToggle)
+		hudEditToggle->setString("EDIT HUD");
+	if (hudEditSave)
+		hudEditSave->setVisible(false);
+	if (hudEditReset)
+		hudEditReset->setVisible(false);
+}
+
+void HudLayer::toggleHUDEdit(Ref *sender)
+{
+	if (_isEditingHUD)
+		exitHUDEdit();
+	else
+		enterHUDEdit();
+}
+
+void HudLayer::saveHUDEdit(Ref *sender)
+{
+	storeHudLayout(false);
+	exitHUDEdit();
+}
+
+void HudLayer::resetHUDEdit(Ref *sender)
+{
+	// Writing the captured defaults as the current layout keeps reset persistent.
+	storeHudLayout(true);
+	applySavedHudLayout();
 }
 
 void HudLayer::addMapIcon()

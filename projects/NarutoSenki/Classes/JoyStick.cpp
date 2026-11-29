@@ -34,13 +34,17 @@ void JoyStick::onExit()
 
 bool JoyStick::ccTouchBegan(Touch *touch, Event *event)
 {
-	Vec2 curPoint = touch->getLocation();
-	if (curPoint.x > winSize.width / 2 || curPoint.y > winSize.height / 2)
-	{
-		return false;
-	}
+	// Only claim touches that actually land on (or very near) the joystick.
+	// The old lower-left-half gate broke once the HUD became movable.
+	const Vec2 curPoint = touch->getLocation();
+	const float pad = 32.0f;
+	const Size size = getContentSize();
+	const Vec2 origin = convertToWorldSpace(Vec2(0, 0));
+	const Rect zone(origin.x - pad, origin.y - pad,
+					size.width * getScaleX() + pad * 2,
+					size.height * getScaleY() + pad * 2);
 
-	return true;
+	return zone.containsPoint(curPoint);
 }
 
 void JoyStick::ccTouchMoved(Touch *touch, Event *event)
@@ -62,8 +66,10 @@ void JoyStick::ccTouchEnded(Touch *touch, Event *event)
 
 void JoyStick::updateDirectionForTouchLocation(Touch *touch)
 {
-	Vec2 startPoint = Vec2(32 + getContentSize().width / 2,
-						   32 + getContentSize().height / 2);
+	// Derive the center from the live node position so dragging the joystick
+	// keeps direction calculation exact after a layout change.
+	Vec2 startPoint = convertToWorldSpace(Vec2(getContentSize().width / 2,
+											 getContentSize().height / 2));
 	Vec2 curPoint = touch->getLocation();
 	Vec2 sp = curPoint - startPoint;
 	float distance = sp.getLength();
