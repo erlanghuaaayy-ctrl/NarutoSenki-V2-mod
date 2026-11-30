@@ -9,6 +9,7 @@ public:
 	Menu *pauseMenu = nullptr;
 	Menu *soundMenu = nullptr;
 	Menu *preMenu = nullptr;
+	Menu *editHudMenu = nullptr;
 	Layer *exitLayer = nullptr;
 	MenuItem *bgm_btn = nullptr;
 	MenuItem *voice_btn = nullptr;

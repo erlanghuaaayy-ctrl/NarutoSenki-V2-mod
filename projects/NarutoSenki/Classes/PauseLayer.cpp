@@ -46,7 +46,6 @@ bool PauseLayer::init(RenderTexture *snapshoot)
 	CCLabelBMFont *editHud_label = CCLabelBMFont::create("EDIT HUD", Fonts::Default);
 	if (editHud_label)
 	{
-		editHud_label->setScale(0.35f);
 		editHud_btn = CCMenuItemLabel::create(editHud_label, this, menu_selector(PauseLayer::onEditHUD));
 		if (!editHud_btn)
 			CCLOGERROR("Failed to create EDIT HUD pause menu item");
@@ -58,16 +57,39 @@ bool PauseLayer::init(RenderTexture *snapshoot)
 
 	// Build the menu empty and add validated items only: a null item in the
 	// varargs form of Menu::create() would dereference null and crash.
+	// Resume/Exit stay centred; EDIT HUD gets its own menu in the top-right so
+	// it no longer stacks over the rules/score text and the BGM row.
 	pauseMenu = Menu::create();
 	if (resume_btn)
 		pauseMenu->addChild(resume_btn);
 	if (btm_btn)
 		pauseMenu->addChild(btm_btn);
-	if (editHud_btn)
-		pauseMenu->addChild(editHud_btn);
 	pauseMenu->alignItemsVerticallyWithPadding(26);
 	pauseMenu->setPosition(Vec2(winSize.width / 2, winSize.height / 2 + 30));
 	addChild(pauseMenu, 3);
+
+	editHudMenu = Menu::create();
+	if (editHud_btn)
+	{
+		const float kEditHudScale = 0.35f;
+		const float kRightMargin = 16.0f;
+
+		// Scale the item rather than just the label: CCMenu::itemForTouch()
+		// hits against CCMenuItem::rect(), which uses the item's unscaled
+		// contentSize. Scaling the label alone leaves a hit-box roughly 3x
+		// the rendered text.
+		editHud_btn->setAnchorPoint(Vec2(0.5f, 0.5f));
+		editHud_btn->setScale(kEditHudScale);
+
+		// Anchor the right edge of the scaled label inside the widescreen
+		// edge, and line its vertical centre up with the PAUSE banner.
+		const float halfWidth = editHud_btn->getContentSize().width * kEditHudScale * 0.5f;
+		const float titleCenterY = pause_title->getPositionY() + pause_title->getContentSize().height * 0.5f;
+		editHud_btn->setPosition(Vec2(winSize.width - kRightMargin - halfWidth, titleCenterY));
+		editHudMenu->addChild(editHud_btn);
+	}
+	editHudMenu->setPosition(Vec2(0, 0));
+	addChild(editHudMenu, 4);
 
 	Sprite *surrender_text = Sprite::createWithSpriteFrameName("surrender_tips.png");
 	surrender_text->setPosition(Vec2(winSize.width / 2, winSize.height / 2 - 23));
@@ -185,6 +207,8 @@ void PauseLayer::onBackToMenu(Ref *sender)
 {
 	pauseMenu->setVisible(false);
 	soundMenu->setVisible(false);
+	if (editHudMenu)
+		editHudMenu->setVisible(false);
 	SimpleAudioEngine::sharedEngine()->playEffect("Audio/Menu/select.ogg");
 	exitLayer = Layer::create();
 
@@ -224,6 +248,8 @@ void PauseLayer::onCancel(Ref *sender)
 {
 	pauseMenu->setVisible(true);
 	soundMenu->setVisible(true);
+	if (editHudMenu)
+		editHudMenu->setVisible(true);
 	SimpleAudioEngine::sharedEngine()->playEffect("Audio/Menu/cancel.ogg");
 	exitLayer->removeFromParent();
 }
