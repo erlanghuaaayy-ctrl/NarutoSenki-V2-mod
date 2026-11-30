@@ -23,6 +23,19 @@ constexpr float kTacticalRepositionDistance = 400.0f;
 constexpr float kTacticalRepositionMinGap = 350.0f;
 constexpr float kTacticalRepositionMaxGap = 450.0f;
 constexpr float kTacticalArrivalEpsilon = 8.0f;
+
+// Chase dash: close a medium, roughly same-lane gap with a ready skill.
+constexpr float kTacticalChaseMinGap = 64.0f;
+constexpr float kTacticalChaseMaxGap = 160.0f;
+constexpr float kTacticalChaseLaneTolerance = 40.0f;
+constexpr float kTacticalChaseHpThreshold = 0.40f;
+
+// Dodge dash: react to a nearby enemy that is actually attacking.
+constexpr float kTacticalDodgeRadius = 230.0f;
+constexpr float kTacticalDodgeWindowDuration = 0.8f;
+// Extra gap between offensive tactical dashes, on top of the 2.5s dash CD.
+constexpr float kTacticalAttackDashGap = 3.2f;
+constexpr float kTacticalDodgeVerticalDrift = 0.35f;
 }
 
 CharacterBase::CharacterBase()
@@ -163,6 +176,8 @@ CharacterBase::CharacterBase()
 	_isTacticalRetreating = false;
 	_isTacticalRepositioning = false;
 	_tacticalTargetX = 0.0f;
+	_tacticalAttackDashCooldown = 0.0f;
+	_tacticalDodgeWindow = 0.0f;
 
 	rebornLabelTime = 0;
 
@@ -317,6 +332,16 @@ void CharacterBase::update(float dt)
 	if (_dashCooldown > 0.0f)
 	{
 		_dashCooldown = std::max(0.0f, _dashCooldown - dt);
+	}
+
+	// AI-only decision timers: cheap scalar countdowns, no scheduler churn.
+	if (_tacticalAttackDashCooldown > 0.0f)
+	{
+		_tacticalAttackDashCooldown = std::max(0.0f, _tacticalAttackDashCooldown - dt);
+	}
+	if (_tacticalDodgeWindow > 0.0f)
+	{
+		_tacticalDodgeWindow = std::max(0.0f, _tacticalDodgeWindow - dt);
 	}
 
 	if (_isDashing)
@@ -1333,6 +1358,12 @@ void CharacterBase::setDamage(CharacterBase *attacker, const string &effectType,
 	uint32_t realValue;
 
 	_slayer = attacker;
+
+	// Victim-side combo-pressure intent. Only damage received by an AI hero
+	// opens the dodge window; attacker-side hit flags are deliberately unused.
+	if (_isAI && !_isControlled && !isTower())
+		_tacticalDodgeWindow = kTacticalDodgeWindowDuration;
+
 	CharacterBase *currentAttacker;
 	if (attacker->_master)
 		currentAttacker = attacker->_master;
@@ -4141,6 +4172,31 @@ bool CharacterBase::isDashInvulnerable() const
 	return _isDashing && _dashTimer <= kDashInvulnerableDuration;
 }
 
+bool CharacterBase::tryDashWithDirection(Vec2 direction)
+{
+	if (_isDashing || getDashCooldown() > 0.0f || _isControlled || !isFreeState())
+		return false;
+	if (direction.getLengthSq() < 0.0001f)
+		return false;
+
+	// dash() only takes X from the joystick/facing, so feed it the intended
+	// horizontal direction explicitly before calling it.
+	const Vec2 unit = direction.getNormalized();
+	const float horizontal = unit.x >= 0.0f ? 1.0f : -1.0f;
+	_isFlipped = horizontal < 0.0f;
+	_velocity = Vec2(horizontal * _walkSpeed * kSpeedBase, 0.0f);
+	dash();
+
+	// AI dodge may also drift vertically to leave the attacker's lane.
+	// update() already clamps the integrated dash position to map bounds.
+	if (_isDashing && std::fabs(unit.y) > 0.001f)
+	{
+		_dashVelocity = cocos2d::CCPoint(unit.x * kDashSpeed, unit.y * kDashSpeed);
+	}
+
+	return _isDashing;
+}
+
 bool CharacterBase::hurt()
 {
 	if (_state != State::SATTACK &&
@@ -4508,6 +4564,8 @@ void CharacterBase::dead()
 	_isTacticalRetreating = false;
 	_isTacticalRepositioning = false;
 	_tacticalTargetX = 0.0f;
+	_tacticalAttackDashCooldown = 0.0f;
+	_tacticalDodgeWindow = 0.0f;
 
 	_sticker = nullptr;
 
@@ -4750,38 +4808,22 @@ bool CharacterBase::tryTacticalDash()
 		return true;
 	}
 
-	if (getDashCooldown() > 0.0f || _isDashing || !isFreeState())
-		return false;
-
-	// Last own tower/base X: leftmost for Konoha, rightmost for Akatsuki.
-	// Fallback matches the heal boundaries used in update().
-	float baseX = isKonohaGroup() ? 11.0f * tileWidth : mapWidth - 11.0f * tileWidth;
-	bool foundOwnTower = false;
-	for (auto tower : layer->_TowerArray)
-	{
-		if (!tower || tower->getGroup() != getGroup())
-			continue;
-
-		const float towerX = tower->getPositionX();
-		if (!foundOwnTower)
-		{
-			baseX = towerX;
-			foundOwnTower = true;
-		}
-		else if (isKonohaGroup())
-		{
-			baseX = MIN(baseX, towerX);
-		}
-		else
-		{
-			baseX = MAX(baseX, towerX);
-		}
-	}
-	baseX = MIN(mapWidth, MAX(0.0f, baseX));
-
-	// Count real enemy heroes (Player/Com) inside the 350px radius.
+	// One bounded scan feeds the escape, dodge and chase decisions. Squared
+	// distances keep this cheap even though it runs on every AI tick.
 	vector<CharacterBase *> nearbyEnemies;
 	float enemyCenterX = 0.0f;
+	CharacterBase *castingThreat = nullptr;
+	float castingThreatDistSq = 0.0f;
+	CharacterBase *nearestThreat = nullptr;
+	float nearestThreatDistSq = 0.0f;
+
+	// Only genuine victim states count as combo pressure. Attacker-side flags
+	// (_isHitOne / _isCatchOne / _isSticking) must never open a dodge window
+	// just because this AI landed a hit.
+	const bool underComboPressure =
+		_state == State::HURT || _state == State::AIRHURT ||
+		_state == State::KNOCKDOWN || _state == State::FLOAT;
+
 	for (auto target : layer->_CharacterArray)
 	{
 		if (!target || target == this || target->getGroup() == getGroup())
@@ -4794,69 +4836,229 @@ bool CharacterBase::tryTacticalDash()
 			continue;
 
 		const Vec2 sp = target->getPosition() - getPosition();
-		if (sp.getLengthSq() <= kTacticalEnemyRadius * kTacticalEnemyRadius)
+		const float distSq = sp.getLengthSq();
+		if (distSq <= kTacticalEnemyRadius * kTacticalEnemyRadius)
 		{
 			nearbyEnemies.push_back(target);
 			enemyCenterX += target->getPositionX();
 		}
-	}
-
-	// "All teammates dead" requires at least one teammate to exist.
-	int allyCount = 0;
-	int deadAllyCount = 0;
-	for (auto ally : layer->_CharacterArray)
-	{
-		if (!ally || ally == this || ally->getGroup() == getGroup())
-			continue;
-		if (!ally->isPlayerOrCom())
+		if (distSq > kTacticalDodgeRadius * kTacticalDodgeRadius)
 			continue;
 
-		++allyCount;
-		if (ally->_state == State::DEAD)
-			++deadAllyCount;
-	}
-	const bool allAlliesDead = allyCount > 0 && deadAllyCount == allyCount;
+		if (!nearestThreat || distSq < nearestThreatDistSq)
+		{
+			nearestThreat = target;
+			nearestThreatDistSq = distSq;
+		}
 
-	float direction = 0.0f;
+		// An attack only counts as a threat when it can actually reach us and
+		// is aimed at us, instead of a teammate or a nearby tower.
+		bool heavyAttack = false;
+		bool basicAttackThreat = false;
+		const bool facingUs =
+			(target->getPositionX() > getPositionX()) == target->_isFlipped;
+		const bool aimedAtUs = !target->_mainTarget || target->_mainTarget == this;
+
+		if (target->_state == State::SATTACK ||
+			target->_state == State::OATTACK || target->_state == State::O2ATTACK)
+		{
+			const int rangeX = std::max({target->_attackRangeX, target->_nAttackRangeX,
+				target->_sAttackRangeX1, target->_sAttackRangeX2, target->_sAttackRangeX3,
+				target->_sAttackRangeX4, target->_sAttackRangeX5});
+			const int rangeY = std::max({target->_attackRangeY, target->_nAttackRangeY,
+				target->_sAttackRangeY1, target->_sAttackRangeY2, target->_sAttackRangeY3,
+				target->_sAttackRangeY4, target->_sAttackRangeY5});
+			const float reachX = std::max(0, rangeX) +
+				target->getContentSize().width * 0.5f + getContentSize().width * 0.5f;
+			heavyAttack = facingUs && aimedAtUs && std::fabs(sp.x) <= reachX &&
+				std::fabs(sp.y) <= std::max(0, rangeY) + 40.0f;
+		}
+		else if (target->_state == State::NATTACK)
+		{
+			const float basicReach = std::max(0, target->_nAttackRangeX) +
+				target->getContentSize().width * 0.5f + getContentSize().width * 0.5f + 24.0f;
+			basicAttackThreat = facingUs && aimedAtUs && std::fabs(sp.x) <= basicReach &&
+				std::fabs(sp.y) <= std::max(0, target->_nAttackRangeY) + 40.0f;
+		}
+
+		if ((heavyAttack || basicAttackThreat) &&
+			(!castingThreat || distSq < castingThreatDistSq))
+		{
+			castingThreat = target;
+			castingThreatDistSq = distSq;
+		}
+	}
+
+	// Combo pressure cannot be dodged mid-HURT (dash needs a free state), so
+	// keep a short intent that is consumed once the hero recovers.
+	if (underComboPressure && !nearbyEnemies.empty())
+		_tacticalDodgeWindow = kTacticalDodgeWindowDuration;
+
+	const bool dashReady = getDashCooldown() <= 0.0f && !_isDashing && isFreeState();
 	const float hpPercent = getHpPercent();
 
-	if (hpPercent < 0.30f && !nearbyEnemies.empty())
+	// Low HP / outnumbered escapes keep their original top priority.
+	if (dashReady)
 	{
-		// Desperation: face the last own tower and run all the way to heal.
-		direction = baseX >= getPositionX() ? 1.0f : -1.0f;
-		_isTacticalRetreating = true;
-		_isTacticalRepositioning = false;
-		_tacticalTargetX = baseX;
+		// Last own tower/base X: leftmost for Konoha, rightmost for Akatsuki.
+		// Fallback matches the heal boundaries used in update().
+		float baseX = isKonohaGroup() ? 11.0f * tileWidth : mapWidth - 11.0f * tileWidth;
+		bool foundOwnTower = false;
+		for (auto tower : layer->_TowerArray)
+		{
+			if (!tower || tower->getGroup() != getGroup())
+				continue;
+
+			const float towerX = tower->getPositionX();
+			if (!foundOwnTower)
+			{
+				baseX = towerX;
+				foundOwnTower = true;
+			}
+			else if (isKonohaGroup())
+			{
+				baseX = MIN(baseX, towerX);
+			}
+			else
+			{
+				baseX = MAX(baseX, towerX);
+			}
+		}
+		baseX = MIN(mapWidth, MAX(0.0f, baseX));
+
+		// "All teammates dead" requires at least one teammate to exist.
+		int allyCount = 0;
+		int deadAllyCount = 0;
+		for (auto ally : layer->_CharacterArray)
+		{
+			if (!ally || ally == this || ally->getGroup() == getGroup())
+				continue;
+			if (!ally->isPlayerOrCom())
+				continue;
+
+			++allyCount;
+			if (ally->_state == State::DEAD)
+				++deadAllyCount;
+		}
+		const bool allAlliesDead = allyCount > 0 && deadAllyCount == allyCount;
+
+		float direction = 0.0f;
+		if (hpPercent < 0.30f && !nearbyEnemies.empty())
+		{
+			// Desperation: face the last own tower and run all the way to heal.
+			direction = baseX >= getPositionX() ? 1.0f : -1.0f;
+			_isTacticalRetreating = true;
+			_isTacticalRepositioning = false;
+			_tacticalTargetX = baseX;
+		}
+		else if (hpPercent >= 0.30f && allAlliesDead && nearbyEnemies.size() >= 2)
+		{
+			// Outnumbered but healthy: only make a short safe-distance dash.
+			enemyCenterX /= static_cast<float>(nearbyEnemies.size());
+			direction = getPositionX() <= enemyCenterX ? -1.0f : 1.0f;
+
+			float safeX = enemyCenterX + direction * kTacticalRepositionDistance;
+			const float gap = std::fabs(safeX - enemyCenterX);
+			if (gap < kTacticalRepositionMinGap)
+				safeX = enemyCenterX + direction * kTacticalRepositionMinGap;
+			else if (gap > kTacticalRepositionMaxGap)
+				safeX = enemyCenterX + direction * kTacticalRepositionMaxGap;
+
+			safeX = MIN(mapWidth, MAX(0.0f, safeX));
+			_isTacticalRepositioning = true;
+			_isTacticalRetreating = false;
+			_tacticalTargetX = safeX;
+		}
+
+		if (direction != 0.0f)
+			return tryDashWithDirection(Vec2(direction, 0.0f));
 	}
-	else if (hpPercent >= 0.30f && allAlliesDead && nearbyEnemies.size() >= 2)
-	{
-		// Outnumbered but healthy: only make a short safe-distance dash.
-		enemyCenterX /= static_cast<float>(nearbyEnemies.size());
-		direction = getPositionX() <= enemyCenterX ? -1.0f : 1.0f;
 
-		float safeX = enemyCenterX + direction * kTacticalRepositionDistance;
-		const float gap = std::fabs(safeX - enemyCenterX);
-		if (gap < kTacticalRepositionMinGap)
-			safeX = enemyCenterX + direction * kTacticalRepositionMinGap;
-		else if (gap > kTacticalRepositionMaxGap)
-			safeX = enemyCenterX + direction * kTacticalRepositionMaxGap;
-
-		safeX = MIN(mapWidth, MAX(0.0f, safeX));
-		_isTacticalRepositioning = true;
-		_isTacticalRetreating = false;
-		_tacticalTargetX = safeX;
-	}
-
-	if (direction == 0.0f)
+	if (!dashReady || _tacticalAttackDashCooldown > 0.0f)
 		return false;
 
-	_isFlipped = direction < 0.0f;
-	setFlipX(_isFlipped);
-	// Feed dash() the intended horizontal direction even if the bot was in
-	// WALK state with stale velocity from chasing a target.
-	_velocity = Vec2(direction * _walkSpeed * kSpeedBase, 0.0f);
-	dash();
-	return true;
+	// Healing and base/tower defence stay untouched by tactical dodge, just
+	// like they do for chase and the normal AI.
+	if (_isHealing || isDefendingOwnBase())
+		return false;
+
+	// Dodge: move away from the closest active attack source, with a small
+	// vertical drift so the hero also leaves the attacker's lane.
+	CharacterBase *dodgeSource = castingThreat;
+	if (!dodgeSource && _tacticalDodgeWindow > 0.0f)
+		dodgeSource = nearestThreat;
+	if (dodgeSource)
+	{
+		const float away = getPositionX() <= dodgeSource->getPositionX() ? -1.0f : 1.0f;
+		const float halfWidth = getContentSize().width * 0.5f;
+		float safeX = getPositionX() + away * kDashSpeed * kDashDuration;
+		safeX = MIN(mapWidth - halfWidth, MAX(halfWidth, safeX));
+
+		// No room next to a map edge: do not waste the dash against the wall.
+		if (std::fabs(safeX - getPositionX()) >= 12.0f)
+		{
+			const float drift = getPositionY() >= dodgeSource->getPositionY()
+				? kTacticalDodgeVerticalDrift : -kTacticalDodgeVerticalDrift;
+			if (tryDashWithDirection(Vec2(away, drift)))
+			{
+				_tacticalAttackDashCooldown = kTacticalAttackDashGap;
+				_tacticalDodgeWindow = 0.0f;
+				clearTacticalMove();
+				return true;
+			}
+		}
+	}
+
+	// Chase: healthy, advancing, same-lane target just outside basic attack
+	// range, and a skill/ougi is ready to follow the dash.
+	if (hpPercent <= kTacticalChaseHpThreshold || _isHealing ||
+		isDefendingOwnBase() || !canAdvanceAggressively() ||
+		_state == State::NATTACK)
+	{
+		return false;
+	}
+
+	const bool skillReady = _isCanSkill1 || _isCanSkill2 || _isCanSkill3 ||
+		_isCanOugis1 || _isCanOugis2;
+	if (!skillReady || !_mainTarget || _mainTarget->_state == State::DEAD ||
+		!_mainTarget->_isVisable || _mainTarget->_isInvincible ||
+		!_mainTarget->isPlayerOrCom() ||
+		_mainTarget->isKugutsu() || _mainTarget->isClone() ||
+		_mainTarget->isSummon() || _mainTarget->isMon())
+	{
+		return false;
+	}
+
+	// Already covered by a normal attack or a ready skill: let normal AI
+	// attack instead of spending a dash.
+	if (isTargetWithinAttackRange(_mainTarget))
+		return false;
+
+	const Vec2 targetSp = getDistanceToTarget();
+	const float gapX = std::fabs(targetSp.x);
+	const float gapY = std::fabs(targetSp.y);
+	const float basicReachX = std::max(0, _nAttackRangeX) +
+		getContentSize().width * 0.5f + _mainTarget->getContentSize().width * 0.5f;
+	const float minGap = std::max(basicReachX + 4.0f, kTacticalChaseMinGap);
+
+	// A hero with a very long basic reach can make the chase band empty.
+	if (minGap >= kTacticalChaseMaxGap)
+		return false;
+
+	if (gapY > kTacticalChaseLaneTolerance || gapX <= minGap ||
+		gapX > kTacticalChaseMaxGap)
+	{
+		return false;
+	}
+
+	const float toward = targetSp.x >= 0.0f ? 1.0f : -1.0f;
+	clearTacticalMove();
+	if (tryDashWithDirection(Vec2(toward, 0.0f)))
+	{
+		_tacticalAttackDashCooldown = kTacticalAttackDashGap;
+		return true;
+	}
+	return false;
 }
 
 void CharacterBase::setAI(float dt)

@@ -561,7 +561,7 @@ public:
 	/** Perform default AI logic (Hero::perform) */
 	virtual void setAI(float dt)
 	{
-		// Tactical escape (critical HP / outnumbered) overrides normal AI.
+		// Tactical dash (escape / dodge / chase) overrides normal AI for this tick.
 		if (tryTacticalDash())
 			return;
 

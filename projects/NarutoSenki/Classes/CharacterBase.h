@@ -93,6 +93,9 @@ public:
 	bool				_isTacticalRetreating;   // HP-critical: run to own heal tower.
 	bool				_isTacticalRepositioning; // Outnumbered: short safe-distance move.
 	float				_tacticalTargetX;
+	// Extra decision gaps so AI never burns consecutive dashes on offense.
+	float				_tacticalAttackDashCooldown; // Chase / dodge decision cooldown.
+	float				_tacticalDodgeWindow;        // Victim-side hit intent, valid briefly after damage.
 
 	bool				_isAI;
 	bool				_isControlled;
@@ -693,6 +696,7 @@ protected:
 	bool selectFocusFireTarget(float maxDistance = 800.0f);
 	bool isTargetWithinAttackRange(CharacterBase *target);
 	bool tryTacticalDash();
+	bool tryDashWithDirection(Vec2 direction);
 	void advanceTowardsTargetOrTower();
 	bool isTeammateCastingOugiNearTarget(CharacterBase *target, float radius = 180.0f) const;
 	bool canCastOugiSafely(CharacterBase *target) const;
